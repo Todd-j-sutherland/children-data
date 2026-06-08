@@ -1,0 +1,50 @@
+[
+  {
+    "id": "DC-001",
+    "title": "Early Daycare Attendance and Language Development in Toddlers",
+    "sampleSize": 1100,
+    "confidenceScore": 9,
+    "outcomeVariance": 4.2,
+    "tier": "0-15 hrs/week"
+  },
+  {
+    "id": "DC-002",
+    "title": "Part-Time Daycare and Peer Socialization Skills at Age 3",
+    "sampleSize": 680,
+    "confidenceScore": 7,
+    "outcomeVariance": 2.8,
+    "tier": "0-15 hrs/week"
+  },
+  {
+    "id": "DC-003",
+    "title": "Limited Daycare Exposure and Attachment Security in Infants",
+    "sampleSize": 450,
+    "confidenceScore": 8,
+    "outcomeVariance": 1.5,
+    "tier": "0-15 hrs/week"
+  },
+  {
+    "id": "DC-004",
+    "title": "Full-Time Daycare and Behavioral Outcomes in Preschool Children",
+    "sampleSize": 2100,
+    "confidenceScore": 9,
+    "outcomeVariance": -3.1,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "DC-005",
+    "title": "Extended Daycare Hours and Cortisol Levels in Young Children",
+    "sampleSize": 920,
+    "confidenceScore": 8,
+    "outcomeVariance": -5.7,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "DC-006",
+    "title": "High-Intensity Daycare and Cognitive Stimulation at Age 4",
+    "sampleSize": 1500,
+    "confidenceScore": 7,
+    "outcomeVariance": 1.2,
+    "tier": "15-40 hrs/week"
+  }
+]
