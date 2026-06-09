@@ -127,13 +127,23 @@ export default function App() {
   const [sigFilter, setSigFilter] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState('');
 
+  // Global evidence filters: the media type and significance dropdowns narrow the
+  // entire analysis (cards, bar chart, scatter, evidence strip, and the panel) —
+  // not just the study list. Default 'All' = the full corpus.
+  const analysisStudies = useMemo(() => {
+    let result = allStudies;
+    if (contentFilter !== 'All') result = result.filter((s) => s.contentType === contentFilter);
+    if (sigFilter !== 'All') result = result.filter((s) => s.significance === sigFilter);
+    return result;
+  }, [contentFilter, sigFilter]);
+
   // Data-driven: each domain's impact is the pooled median effect across matching
   // studies (age + dose window, with a domain-wide fallback). `spread` is the
   // half-IQR, surfaced as an error bar so the uncertainty is visible.
   const impactData = useMemo(
     () =>
       DOMAINS.map((domain) => {
-        const pooled = pooledImpact(allStudies, domain, age, screenTime);
+        const pooled = pooledImpact(analysisStudies, domain, age, screenTime);
         const meta = DOMAIN_META[domain];
         const insufficient = pooled.scope === 'insufficient';
         return {
@@ -146,7 +156,7 @@ export default function App() {
           spread: insufficient ? 0 : Math.round(((pooled.p75 - pooled.p25) / 2) * 10) / 10,
         };
       }),
-    [age, screenTime],
+    [analysisStudies, age, screenTime],
   );
 
   // Transparency: what the analysis is actually built on. Exposes the (mostly
@@ -156,7 +166,7 @@ export default function App() {
     let yearMin = Infinity;
     let yearMax = -Infinity;
     let usable = 0;
-    for (const st of allStudies) {
+    for (const st of analysisStudies) {
       // Only count studies that actually inform the analysis (a usable effect),
       // so the design mix and the "usable" total stay consistent.
       if (studyImpact(st) === null) continue;
@@ -179,24 +189,22 @@ export default function App() {
       yearMin,
       yearMax,
     };
-  }, []);
+  }, [analysisStudies]);
 
   const filteredStudies = useMemo(() => {
-    let result = allStudies;
+    let result = analysisStudies;
     if (domainFilter !== 'All') result = result.filter((s) => s.domain === domainFilter);
-    if (contentFilter !== 'All') result = result.filter((s) => s.contentType === contentFilter);
-    if (sigFilter !== 'All') result = result.filter((s) => s.significance === sigFilter);
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       result = result.filter((s) => s.title.toLowerCase().includes(q));
     }
     return result;
-  }, [domainFilter, contentFilter, sigFilter, searchQuery]);
+  }, [analysisStudies, domainFilter, searchQuery]);
 
   const scatterData = useMemo(() => {
     const domainData: Record<string, ScatterPoint[]> = {};
     for (const d of DOMAINS) domainData[d] = [];
-    for (const s of allStudies) {
+    for (const s of analysisStudies) {
       // Exclude studies with no usable dose (dailyHours <= 0) — they can't be
       // placed on the x-axis — and anything with no usable effect.
       if (s.dailyHours <= 0 || s.dailyHours > 10) continue;
@@ -211,7 +219,7 @@ export default function App() {
       });
     }
     return domainData;
-  }, []);
+  }, [analysisStudies]);
 
   return (
     <div style={s.page}>
@@ -283,6 +291,47 @@ export default function App() {
                 <div style={s.sliderRange}>
                   <span>None</span>
                   <span>Excessive (10h+)</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Global evidence filters — narrow the whole analysis */}
+            <div style={s.card}>
+              <h2 style={s.cardTitle}>
+                <Search size={18} color="#4f46e5" />
+                Evidence Filter
+              </h2>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <span style={s.sliderLabel}>Screen media</span>
+                  <select value={contentFilter} onChange={(e) => setContentFilter(e.target.value)} style={s.filterSelect}>
+                    <option value="All">All media</option>
+                    {Object.entries(CONTENT_LABEL)
+                      .filter(([, label]) => label)
+                      .map(([value, label]) => (
+                        <option key={value} value={value}>{label}</option>
+                      ))}
+                  </select>
+                </label>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <span style={s.sliderLabel}>Result</span>
+                  <select value={sigFilter} onChange={(e) => setSigFilter(e.target.value)} style={s.filterSelect}>
+                    <option value="All">Any result</option>
+                    <option value="significant">Significant only</option>
+                    <option value="notSignificant">Not significant</option>
+                    <option value="unclear">Unclear</option>
+                  </select>
+                </label>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, color: '#94a3b8' }}>
+                  <span>{evidenceBase.usable.toLocaleString()} studies in view</span>
+                  {(contentFilter !== 'All' || sigFilter !== 'All') && (
+                    <button
+                      onClick={() => { setContentFilter('All'); setSigFilter('All'); }}
+                      style={{ background: 'none', border: 'none', color: '#4f46e5', cursor: 'pointer', fontSize: 12, fontWeight: 600, padding: 0 }}
+                    >
+                      Reset
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -419,41 +468,15 @@ export default function App() {
                   </button>
                 ))}
               </div>
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                <select
-                  value={contentFilter}
-                  onChange={(e) => setContentFilter(e.target.value)}
-                  style={s.filterSelect}
-                  title="Filter by screen-media type"
-                >
-                  <option value="All">All media</option>
-                  {Object.entries(CONTENT_LABEL)
-                    .filter(([, label]) => label)
-                    .map(([value, label]) => (
-                      <option key={value} value={value}>{label}</option>
-                    ))}
-                </select>
-                <select
-                  value={sigFilter}
-                  onChange={(e) => setSigFilter(e.target.value)}
-                  style={s.filterSelect}
-                  title="Filter by statistical significance"
-                >
-                  <option value="All">Any result</option>
-                  <option value="significant">Significant</option>
-                  <option value="notSignificant">Not significant</option>
-                  <option value="unclear">Unclear</option>
-                </select>
-                <div style={{ position: 'relative' }}>
-                  <Search size={14} style={{ position: 'absolute', left: 10, top: 9, color: '#94a3b8' }} />
-                  <input
-                    type="text"
-                    placeholder="Search titles..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    style={s.searchInput}
-                  />
-                </div>
+              <div style={{ position: 'relative' }}>
+                <Search size={14} style={{ position: 'absolute', left: 10, top: 9, color: '#94a3b8' }} />
+                <input
+                  type="text"
+                  placeholder="Search titles..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  style={s.searchInput}
+                />
               </div>
             </div>
 
