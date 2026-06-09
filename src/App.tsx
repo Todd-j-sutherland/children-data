@@ -149,6 +149,38 @@ export default function App() {
     [age, screenTime],
   );
 
+  // Transparency: what the analysis is actually built on. Exposes the (mostly
+  // weak) design mix and the year span so the weighting isn't a black box.
+  const evidenceBase = useMemo(() => {
+    const designCounts: Partial<Record<string, number>> = {};
+    let yearMin = Infinity;
+    let yearMax = -Infinity;
+    let usable = 0;
+    for (const st of allStudies) {
+      // Only count studies that actually inform the analysis (a usable effect),
+      // so the design mix and the "usable" total stay consistent.
+      if (studyImpact(st) === null) continue;
+      usable++;
+      if (st.studyDesign) designCounts[st.studyDesign] = (designCounts[st.studyDesign] ?? 0) + 1;
+      if (st.publicationYear) {
+        yearMin = Math.min(yearMin, st.publicationYear);
+        yearMax = Math.max(yearMax, st.publicationYear);
+      }
+    }
+    const order = ['rct', 'cohort', 'caseControl', 'crossSectional', 'review', 'other'];
+    const designs = order
+      .filter((d) => designCounts[d])
+      .map((d) => ({ label: DESIGN_LABEL[d] || d, count: designCounts[d] as number }));
+    return {
+      total: allStudies.length,
+      usable,
+      designs,
+      hasYears: Number.isFinite(yearMin),
+      yearMin,
+      yearMax,
+    };
+  }, []);
+
   const filteredStudies = useMemo(() => {
     let result = allStudies;
     if (domainFilter !== 'All') result = result.filter((s) => s.domain === domainFilter);
@@ -299,6 +331,25 @@ export default function App() {
                   </div>
                 );
               })}
+            </div>
+
+            {/* Evidence-base transparency strip */}
+            <div style={s.evidenceStrip}>
+              <span style={{ fontWeight: 700, color: '#475569' }}>Evidence base:</span>{' '}
+              {evidenceBase.usable.toLocaleString()} studies with a usable effect
+              {evidenceBase.hasYears ? ` · ${evidenceBase.yearMin}–${evidenceBase.yearMax}` : ''}
+              {evidenceBase.designs.length > 0 && (
+                <span>
+                  {' · '}
+                  {evidenceBase.designs.map((d, i) => (
+                    <span key={d.label}>
+                      {i > 0 ? ' · ' : ''}
+                      <strong style={{ color: '#334155' }}>{d.count}</strong> {d.label}
+                    </span>
+                  ))}
+                </span>
+              )}
+              <span style={{ color: '#cbd5e1' }}> — stronger designs weighted higher.</span>
             </div>
 
             {/* Chart 1: data-driven domain breakdown (pooled median + IQR error bar) */}
@@ -485,6 +536,10 @@ const s: Record<string, React.CSSProperties> = {
   impactLabel: { fontSize: 11, color: '#64748b', margin: '2px 0 8px 0', height: 32 },
   impactValue: { fontSize: 24, fontWeight: 900 },
   impactStat: { fontSize: 10, color: '#94a3b8', margin: '4px 0 0 0', fontWeight: 600 },
+  evidenceStrip: {
+    background: '#fff', border: '1px solid #e2e8f0', borderRadius: 12,
+    padding: '10px 16px', fontSize: 12, color: '#64748b', lineHeight: 1.5,
+  },
   chartCard: { background: '#fff', padding: 24, borderRadius: 16, border: '1px solid #e2e8f0' },
   scatterTooltip: { background: '#fff', padding: '10px 14px', borderRadius: 8, border: '1px solid #e2e8f0', boxShadow: '0 4px 12px rgba(0,0,0,0.08)' },
   toggleBtn: {
