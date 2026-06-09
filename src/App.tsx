@@ -310,10 +310,11 @@ export default function App() {
           {/* Controls */}
           <div style={s.controlsCol}>
             <div style={s.card}>
-              <h2 style={s.cardTitle}>
+              <h2 style={{ ...s.cardTitle, marginBottom: 4 }}>
                 <UserCircle size={20} color="#3b82f6" />
                 Child Profile
               </h2>
+              <p style={s.cardHint}>Sets the screen-time exposure below ↓</p>
 
               {/* Age */}
               <div style={s.sliderGroup}>
@@ -373,10 +374,11 @@ export default function App() {
 
             {/* Global evidence filters — narrow the whole analysis */}
             <div style={s.card}>
-              <h2 style={s.cardTitle}>
+              <h2 style={{ ...s.cardTitle, marginBottom: 4 }}>
                 <Search size={18} color="#4f46e5" />
                 Evidence Filter
               </h2>
+              <p style={s.cardHint}>Drives the domain effects &amp; charts →</p>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <span style={s.sliderLabel}>Screen media</span>
@@ -619,6 +621,7 @@ const s: Record<string, React.CSSProperties> = {
   controlsCol: { display: 'flex', flexDirection: 'column', gap: 24 },
   card: { background: '#fff', padding: 24, borderRadius: 16, border: '1px solid #e2e8f0' },
   cardTitle: { fontSize: 17, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8, margin: '0 0 20px 0' },
+  cardHint: { fontSize: 11, color: '#94a3b8', fontWeight: 600, margin: '0 0 18px 0' },
   sliderGroup: { marginBottom: 28 },
   sliderHeader: { display: 'flex', justifyContent: 'space-between', marginBottom: 8 },
   sliderLabel: { fontSize: 14, fontWeight: 600, color: '#334155' },
