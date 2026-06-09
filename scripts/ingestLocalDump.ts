@@ -2,7 +2,12 @@ import 'dotenv/config';
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import OpenAI from 'openai';
+import {
+  sleep,
+  citationsToConfidence,
+  hasQuantitativeData,
+  createDeepseekClient,
+} from './lib/pipeline.ts';
 
 // Types
 
@@ -15,7 +20,7 @@ interface Study {
   dailyHours: number;
   domain: HealthDomain;
   variance: number;
-  confidenceScore: number;
+  citationScore: number;
   evaluationConfidence: number;
 }
 
@@ -41,26 +46,9 @@ const OUTPUT_PATH = resolve(import.meta.dirname, '../src/data/realStudies.json')
 
 // DeepSeek client
 
-const deepseek = process.env.DEEPSEEK_API_KEY
-  ? new OpenAI({
-      baseURL: 'https://api.deepseek.com',
-      apiKey: process.env.DEEPSEEK_API_KEY,
-    })
-  : null;
+const deepseek = createDeepseekClient();
 
 // Helpers
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms));
-}
-
-function citationsToConfidence(citations: number): number {
-  if (citations > 200) return 10;
-  if (citations > 100) return 8;
-  if (citations > 50) return 6;
-  if (citations > 10) return 4;
-  return 3;
-}
 
 function validateDomain(value: unknown): HealthDomain {
   if (value === 'Cognitive' || value === 'Behavioral' || value === 'Sleep' || value === 'Physical') return value;
@@ -149,16 +137,6 @@ async function evaluateStudyOutcomes(
   }
 }
 
-// Pre-LLM regex filter
-
-function hasQuantitativeData(abstract: string): boolean {
-  return /(\d+\s*%)|(n\s*=\s*\d+)|(p\s*[<>]\s*\d)|(\bCI\b)|(\bSD\b)/i.test(abstract);
-}
-
-function isScreenTimeRelated(_abstract: string, _title: string): boolean {
-  return true; // API query guarantees relevance via concepts.id:C2781253360
-}
-
 // Main
 
 async function main(): Promise<void> {
@@ -169,7 +147,6 @@ async function main(): Promise<void> {
   const studies: Study[] = [];
   let skippedLLM = 0;
   let skippedRegex = 0;
-  let skippedKeyword = 0;
   const startTime = Date.now();
 
   for (let i = 0; i < parsed.length; i++) {
@@ -184,12 +161,6 @@ async function main(): Promise<void> {
     if (!hasQuantitativeData(p.abstract)) {
       console.log('  SKIP (no quantitative data)');
       skippedRegex++;
-      continue;
-    }
-
-    if (!isScreenTimeRelated(p.abstract, p.title)) {
-      console.log('  SKIP (not screen-time related)');
-      skippedKeyword++;
       continue;
     }
 
@@ -213,7 +184,7 @@ async function main(): Promise<void> {
       dailyHours: evaluation.dailyHours,
       domain: evaluation.domain,
       variance: evaluation.variance,
-      confidenceScore: citationsToConfidence(p.citations),
+      citationScore: citationsToConfidence(p.citations),
       evaluationConfidence: evaluation.evaluationConfidence,
     });
 
@@ -228,7 +199,6 @@ async function main(): Promise<void> {
   console.log(`  Kept:          ${studies.length}`);
   console.log(`  Skipped (LLM): ${skippedLLM} (confidence <= 2)`);
   console.log(`  Skipped (RGX): ${skippedRegex} (no quantitative data)`);
-  console.log(`  Skipped (KWD): ${skippedKeyword} (not screen-time related)`);
   console.log(`  Output:        ${OUTPUT_PATH}`);
 }
 

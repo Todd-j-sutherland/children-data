@@ -12,6 +12,10 @@ dist
 dist-ssr
 *.local
 
+# Stray editor "copy" duplicates of data files
+*copy*.json
+* copy*
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

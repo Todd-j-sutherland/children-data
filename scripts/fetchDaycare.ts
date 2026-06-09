@@ -2,7 +2,13 @@ import 'dotenv/config';
 
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import OpenAI from 'openai';
+import {
+  sleep,
+  citationsToConfidence,
+  hasQuantitativeData,
+  reconstructAbstract,
+  createDeepseekClient,
+} from './lib/pipeline.ts';
 
 // ── Types ──
 
@@ -39,44 +45,7 @@ const OUTPUT_PATH = resolve(import.meta.dirname, '../src/data/realDaycare.json')
 
 // ── DeepSeek client ──
 
-const deepseek = process.env.DEEPSEEK_API_KEY
-  ? new OpenAI({
-      baseURL: 'https://api.deepseek.com',
-      apiKey: process.env.DEEPSEEK_API_KEY,
-    })
-  : null;
-
-// ── Helpers ──
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms));
-}
-
-function citationsToConfidence(citations: number): number {
-  if (citations > 200) return 10;
-  if (citations > 100) return 8;
-  if (citations > 50) return 6;
-  if (citations > 10) return 4;
-  return 3;
-}
-
-function reconstructAbstract(
-  invertedIndex: Record<string, number[]> | null,
-): string {
-  if (!invertedIndex) return '';
-  const entries: [number, string][] = [];
-  for (const [word, positions] of Object.entries(invertedIndex)) {
-    for (const pos of positions) entries.push([pos, word]);
-  }
-  entries.sort((a, b) => a[0] - b[0]);
-  return entries.map(([, w]) => w).join(' ');
-}
-
-function hasQuantitativeData(abstract: string): boolean {
-  return /(\d+\s*%)|(n\s*=\s*\d+)|(p\s*[<>]\s*\d)|(\bCI\b)|(\bSD\b)/i.test(
-    abstract,
-  );
-}
+const deepseek = createDeepseekClient();
 
 // ── LLM Evaluator ──
 

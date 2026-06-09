@@ -18,8 +18,8 @@ export interface Study {
    * Negative = screen time associated with worse outcomes.
    */
   variance: number;
-  /** Citation-based confidence (1-10) derived from cited_by_count */
-  confidenceScore: number;
+  /** Citation-weight bucket (1-10) derived from cited_by_count. NOT a confidence in the finding. */
+  citationScore: number;
   /** LLM's own confidence (1-10) in the extraction quality */
   evaluationConfidence: number;
 }

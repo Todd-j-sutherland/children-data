@@ -88,6 +88,11 @@ const DoseResponseChart = memo(function DoseResponseChart({
       <p style={{ fontSize: 12, color: '#94a3b8', margin: '-12px 0 8px 0' }}>
         Each dot = one study. Size reflects citation weight. Color = health domain. Hover for details.
       </p>
+      <p style={{ fontSize: 11, color: '#cbd5e1', margin: '0 0 8px 0', fontStyle: 'italic' }}>
+        Exploratory view, not a fitted dose-response curve: the x-axis is the single screen-time level each
+        study examined (studies reporting no usable hours are excluded), so the spread reflects study selection,
+        not a continuous dose effect.
+      </p>
       <div style={{ width: '100%', height: 360 }}>
         <ResponsiveContainer>
           <ScatterChart margin={{ top: 10, right: 20, left: 0, bottom: 10 }}>
@@ -172,7 +177,7 @@ export default function App() {
         hours: s.dailyHours,
         variance: s.variance,
         title: s.title,
-        n: s.confidenceScore,
+        n: s.citationScore,
       });
     }
     return domainData;
@@ -372,7 +377,7 @@ export default function App() {
                     <div style={s.studyTitle}>{study.title}</div>
                     <div style={s.studyMeta}>
                       Age: {study.meanAge.toFixed(1)}y &middot; {study.dailyHours.toFixed(1)}h/day
-                      &middot; cited {study.confidenceScore}/10
+                      &middot; cited {study.citationScore}/10
                     </div>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
