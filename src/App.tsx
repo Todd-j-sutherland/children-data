@@ -249,7 +249,7 @@ export default function App() {
                 What do these numbers mean?
               </h3>
               <p style={s.infoText}>
-                Each card shows the <strong>median effect</strong> reported across the matching studies, normalized to a common scale (negative = worse outcomes). The <strong>IQR</strong> and <strong>n</strong> beneath it show how much the studies disagree and how many back the estimate — a wide band or a small n means the evidence is thin, not that the effect is precise. When too few studies match, the card reads <strong>—</strong> rather than guessing.
+                Each card shows the <strong>median effect</strong> across the matching studies, normalized to a common scale (negative = worse outcomes) and <strong>weighted by study size</strong> so larger cohorts count more. The <strong>IQR</strong> and <strong>n</strong> beneath it show how much the studies disagree and how many back the estimate — a wide band or a small n means the evidence is thin, not that the effect is precise. When too few studies match, the card reads <strong>—</strong> rather than guessing.
               </p>
             </div>
           </div>
