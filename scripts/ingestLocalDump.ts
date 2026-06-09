@@ -8,14 +8,15 @@ import {
   hasQuantitativeData,
   createDeepseekClient,
 } from './lib/pipeline.ts';
+import {
+  effectToImpact,
+  type EffectType,
+  type EffectDirection,
+} from '../src/lib/effectSize.ts';
 
 // Types
 
 type HealthDomain = 'Cognitive' | 'Behavioral' | 'Sleep' | 'Physical';
-
-/** Raw effect-size statistic the LLM extracts; converted to `variance` in code. */
-type EffectType = 'percent' | 'oddsRatio' | 'cohensD' | 'correlation' | 'none';
-type EffectDirection = 'worse' | 'better' | 'none';
 
 interface Study {
   id: string;
@@ -24,12 +25,17 @@ interface Study {
   dailyHours: number;
   domain: HealthDomain;
   /**
-   * Signed percentage effect on the domain (negative = worse).
-   * `null` means the study reported no usable quantitative result (drop from
-   * charts). `0` means the study measured the outcome and found ~no effect
-   * (keep — a genuine null finding).
+   * Signed percentage effect on the domain (negative = worse), computed from the
+   * raw effect fields via `effectToImpact`. `null` = no usable quantitative
+   * result (drop from charts). `0` = measured but ~no effect (genuine null).
    */
   variance: number | null;
+  /** Raw extracted statistic, so the conversion can be re-tuned without re-ingesting. */
+  effectType: EffectType;
+  effectValue: number;
+  effectDirection: EffectDirection;
+  /** Participant sample size (0 if not reported). For quality weighting. */
+  sampleSize: number;
   citationScore: number;
   evaluationConfidence: number;
 }
@@ -38,10 +44,11 @@ interface LLMEvaluation {
   meanAge: number;
   dailyHours: number;
   domain: HealthDomain;
-  /** Raw statistic type + magnitude + direction, converted deterministically below. */
+  /** Raw statistic type + magnitude + direction, converted by effectToImpact. */
   effectType: EffectType;
   effectValue: number;
   effectDirection: EffectDirection;
+  sampleSize: number;
   evaluationConfidence: number;
 }
 
@@ -56,6 +63,16 @@ interface ParsedStudy {
 
 const DUMP_PATH = resolve(import.meta.dirname, '../study-dump.md');
 const OUTPUT_PATH = resolve(import.meta.dirname, '../src/data/realStudies.json');
+
+// How many parsed studies to send to the LLM. Each costs an API call + ~500ms,
+// so cap it while iterating. Override with INGEST_LIMIT=all (or 0) for the full set.
+const INGEST_LIMIT = (() => {
+  const raw = process.env.INGEST_LIMIT;
+  if (raw === undefined) return 300;
+  if (raw === 'all' || raw === '0') return Infinity;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : 300;
+})();
 
 // DeepSeek client
 
@@ -117,6 +134,7 @@ Output ONLY a JSON object with these exact fields:
     "better" — more screen time is associated with better outcomes.
     "none" — the study explicitly found no significant association (a genuine null result),
       OR effectType is "none". Do NOT default to "worse" when unsure — use "none".
+- "sampleSize" (number): The total number of child participants. If not reported, default to 0.
 - "evaluationConfidence" (number): 1-10. 10 = explicit numbers clearly stated. 1 = no usable data.
 
 Do not convert between statistic types yourself — report the raw number and its type; the
@@ -133,37 +151,9 @@ function validateEffectDirection(value: unknown): EffectDirection {
   return value === 'worse' || value === 'better' ? value : 'none';
 }
 
-/**
- * Deterministically convert a raw effect statistic into a signed percentage
- * effect (negative = worse). Returns `null` when there is no usable result, so
- * downstream code can distinguish "no data" from a genuine zero effect.
- *
- * The magnitude formulas are deliberately fixed (not LLM-judged) so identical
- * statistics always map to identical percentages:
- *   percent      -> the percentage itself
- *   correlation  -> |r| * 100
- *   cohensD      -> |d| * 30   (d≈0.2→6%, 0.5→15%, 0.8→24%)
- *   oddsRatio    -> |OR - 1| * 100, capped at 100
- */
-function effectToVariance(e: LLMEvaluation): number | null {
-  if (e.effectType === 'none') return null;
-
-  let magnitude: number;
-  switch (e.effectType) {
-    case 'percent': magnitude = Math.abs(e.effectValue); break;
-    case 'correlation': magnitude = Math.abs(e.effectValue) * 100; break;
-    case 'cohensD': magnitude = Math.abs(e.effectValue) * 30; break;
-    case 'oddsRatio': magnitude = Math.abs(e.effectValue - 1) * 100; break;
-  }
-  magnitude = Math.min(100, magnitude);
-
-  const sign = e.effectDirection === 'worse' ? -1 : e.effectDirection === 'better' ? 1 : 0;
-  return Math.min(100, Math.max(-100, sign * magnitude));
-}
-
 const EMPTY_EVAL: LLMEvaluation = {
   meanAge: 0, dailyHours: 0, domain: 'Cognitive',
-  effectType: 'none', effectValue: 0, effectDirection: 'none', evaluationConfidence: 1,
+  effectType: 'none', effectValue: 0, effectDirection: 'none', sampleSize: 0, evaluationConfidence: 1,
 };
 
 async function evaluateStudyOutcomes(
@@ -200,6 +190,7 @@ async function evaluateStudyOutcomes(
       effectType: validateEffectType(parsed.effectType),
       effectValue: typeof parsed.effectValue === 'number' ? Math.abs(parsed.effectValue) : 0,
       effectDirection: validateEffectDirection(parsed.effectDirection),
+      sampleSize: typeof parsed.sampleSize === 'number' ? Math.max(0, Math.round(parsed.sampleSize)) : 0,
       evaluationConfidence:
         typeof parsed.evaluationConfidence === 'number'
           ? Math.min(10, Math.max(1, Math.round(parsed.evaluationConfidence)))
@@ -215,8 +206,15 @@ async function evaluateStudyOutcomes(
 
 async function main(): Promise<void> {
   console.log(`Parsing: ${DUMP_PATH}`);
-  const parsed = parseStudyDump(DUMP_PATH);
-  console.log(`Parsed ${parsed.length} studies from markdown dump\n`);
+  const allParsed = parseStudyDump(DUMP_PATH);
+  const parsed =
+    INGEST_LIMIT === Infinity ? allParsed : allParsed.slice(0, INGEST_LIMIT);
+  console.log(
+    `Parsed ${allParsed.length} studies from markdown dump` +
+      (parsed.length < allParsed.length
+        ? ` — processing first ${parsed.length} (INGEST_LIMIT=${INGEST_LIMIT}; set INGEST_LIMIT=all for the full set)\n`
+        : `\n`),
+  );
 
   const studies: Study[] = [];
   let skippedLLM = 0;
@@ -247,7 +245,7 @@ async function main(): Promise<void> {
       continue;
     }
 
-    const variance = effectToVariance(evaluation);
+    const variance = effectToImpact(evaluation);
     const varianceLabel =
       variance === null
         ? 'n/a (no usable result)'
@@ -264,6 +262,10 @@ async function main(): Promise<void> {
       dailyHours: evaluation.dailyHours,
       domain: evaluation.domain,
       variance,
+      effectType: evaluation.effectType,
+      effectValue: evaluation.effectValue,
+      effectDirection: evaluation.effectDirection,
+      sampleSize: evaluation.sampleSize,
       citationScore: citationsToConfidence(p.citations),
       evaluationConfidence: evaluation.evaluationConfidence,
     });

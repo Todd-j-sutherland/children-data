@@ -1,11 +1,13 @@
 import { useState, useMemo, memo } from 'react';
 import {
-  ScatterChart, Scatter, BarChart, Bar, Cell,
+  ScatterChart, Scatter, BarChart, Bar, Cell, ErrorBar,
   XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, ReferenceLine, ZAxis, Legend,
 } from 'recharts';
 import { Brain, Activity, Moon, Heart, Info, UserCircle, BookOpen, X, Search } from 'lucide-react';
 import type { Study, HealthDomain } from './types/research.ts';
+import { studyImpact } from './lib/effectSize.ts';
+import { pooledImpact } from './lib/aggregate.ts';
 import realStudiesData from './data/realStudies.json';
 
 const allStudies = realStudiesData as Study[];
@@ -15,61 +17,21 @@ const DOMAIN_COLORS: Record<string, string> = {
   Cognitive: '#3b82f6', Behavioral: '#ec4899', Sleep: '#8b5cf6', Physical: '#14b8a6',
 };
 
-// Impacts are a percentage deviation from a healthy baseline; clamp to a
-// defensible [-100, 10] range so values never exceed 100% or overflow the axis.
-const IMPACT_FLOOR = -100;
-const IMPACT_CEIL = 10;
-const clampImpact = (v: number) => Math.max(IMPACT_FLOOR, Math.min(IMPACT_CEIL, v));
-
-// Severity thresholds, tuned to the clamped [-100, 10] scale. Shared by the
-// impact cards and the bar-chart cell colors so they never disagree.
+// Severity thresholds on the [-100, 100] effect scale. Shared by the impact
+// cards and the bar-chart cell colors so they never disagree. Positive (a
+// beneficial association) is always green.
 const SEVERE_THRESHOLD = -50;
 const MODERATE_THRESHOLD = -20;
 const severityColor = (impact: number) =>
   impact <= SEVERE_THRESHOLD ? '#ef4444' : impact <= MODERATE_THRESHOLD ? '#f97316' : '#10b981';
 
-const calculateImpact = (age: number, hours: number) => {
-  const safeHours = age < 2 ? 0 : age < 5 ? 1 : 2;
-  const excess = Math.max(0, hours - safeHours);
-  const neuroVulnerability = Math.max(0.5, 3 - (age * 0.2));
-  const physicalVulnerability = 1 + (age * 0.05);
-  // Younger children are more sleep-vulnerable; scale 1.5x at age 0 down to 1.0x at age 5+.
-  const sleepVulnerability = 1 + (5 - Math.min(age, 5)) * 0.1;
-
-  return [
-    {
-      domain: 'Cognitive',
-      label: 'Focus & Literacy',
-      icon: Brain,
-      impact: clampImpact(excess === 0 ? (hours === 0 ? 0 : -1) : -(excess * 3 * neuroVulnerability)),
-      color: '#3b82f6',
-      description: 'Impact on vocabulary, executive function, and attention span.',
-    },
-    {
-      domain: 'Behavioral',
-      label: 'Mood & Aggression',
-      icon: Heart,
-      impact: clampImpact(excess === 0 ? 0 : -(excess * 4 * neuroVulnerability)),
-      color: '#ec4899',
-      description: 'Risk of hyperactivity, emotional dysregulation, and social withdrawal.',
-    },
-    {
-      domain: 'Sleep',
-      label: 'Duration & Quality',
-      icon: Moon,
-      impact: clampImpact(excess === 0 ? 0 : -(excess * 2.5 * sleepVulnerability)),
-      color: '#8b5cf6',
-      description: 'Disruption of circadian rhythms and sleep latency.',
-    },
-    {
-      domain: 'Physical',
-      label: 'BMI & Motor Skills',
-      icon: Activity,
-      impact: clampImpact(excess === 0 ? 0 : -(excess * 2 * physicalVulnerability)),
-      color: '#14b8a6',
-      description: 'Correlation with sedentary behavior, obesity risk, and motor skill delays.',
-    },
-  ];
+// Per-domain presentation metadata. The numbers themselves come from the study
+// corpus via pooledImpact() — these are just the label, icon, and copy.
+const DOMAIN_META: Record<HealthDomain, { label: string; icon: typeof Brain; description: string }> = {
+  Cognitive: { label: 'Focus & Literacy', icon: Brain, description: 'Vocabulary, executive function, and attention span.' },
+  Behavioral: { label: 'Mood & Aggression', icon: Heart, description: 'Hyperactivity, emotional dysregulation, and social withdrawal.' },
+  Sleep: { label: 'Duration & Quality', icon: Moon, description: 'Circadian rhythms and sleep latency.' },
+  Physical: { label: 'BMI & Motor Skills', icon: Activity, description: 'Sedentary behavior, obesity risk, and motor-skill delays.' },
 };
 
 type ScatterPoint = { hours: number; variance: number; title: string; n: number };
@@ -155,7 +117,27 @@ export default function App() {
   const [domainFilter, setDomainFilter] = useState<HealthDomain | 'All'>('All');
   const [searchQuery, setSearchQuery] = useState('');
 
-  const impactData = useMemo(() => calculateImpact(age, screenTime), [age, screenTime]);
+  // Data-driven: each domain's impact is the pooled median effect across matching
+  // studies (age + dose window, with a domain-wide fallback). `spread` is the
+  // half-IQR, surfaced as an error bar so the uncertainty is visible.
+  const impactData = useMemo(
+    () =>
+      DOMAINS.map((domain) => {
+        const pooled = pooledImpact(allStudies, domain, age, screenTime);
+        const meta = DOMAIN_META[domain];
+        const insufficient = pooled.scope === 'insufficient';
+        return {
+          domain,
+          label: meta.label,
+          icon: meta.icon,
+          pooled,
+          insufficient,
+          impact: insufficient ? 0 : pooled.median,
+          spread: insufficient ? 0 : Math.round(((pooled.p75 - pooled.p25) / 2) * 10) / 10,
+        };
+      }),
+    [age, screenTime],
+  );
 
   const filteredStudies = useMemo(() => {
     let result = allStudies;
@@ -168,14 +150,18 @@ export default function App() {
   }, [domainFilter, searchQuery]);
 
   const scatterData = useMemo(() => {
-    const domainData: Record<string, { hours: number; variance: number; title: string; n: number }[]> = {};
+    const domainData: Record<string, ScatterPoint[]> = {};
     for (const d of DOMAINS) domainData[d] = [];
     for (const s of allStudies) {
-      if (s.dailyHours > 10 || s.variance === 0) continue;
+      // Exclude studies with no usable dose (dailyHours <= 0) — they can't be
+      // placed on the x-axis — and anything with no usable effect.
+      if (s.dailyHours <= 0 || s.dailyHours > 10) continue;
+      const impact = studyImpact(s);
+      if (impact == null) continue;
       if (!domainData[s.domain]) continue; // guard against unexpected domain strings
       domainData[s.domain].push({
         hours: s.dailyHours,
-        variance: s.variance,
+        variance: impact,
         title: s.title,
         n: s.citationScore,
       });
@@ -193,7 +179,7 @@ export default function App() {
             <div>
               <h1 style={s.title}>Pediatric Lifestyle Calculator</h1>
               <p style={s.subtitle}>
-                Aggregated outcomes from {allStudies.length.toLocaleString()} clinical studies, adjusted for age and specific health domains.
+                Median measured effect across {allStudies.length.toLocaleString()} studies, pooled by health domain. Move the sliders to narrow to your child's age and screen time.
               </p>
             </div>
             <button
@@ -263,7 +249,7 @@ export default function App() {
                 What do these numbers mean?
               </h3>
               <p style={s.infoText}>
-                The percentages represent the average statistical deviation from healthy baselines found in the academic literature. For example, a <strong>-10%</strong> in Sleep means the child is likely to experience 10% more sleep disruption or latency compared to peers with zero screen exposure.
+                Each card shows the <strong>median effect</strong> reported across the matching studies, normalized to a common scale (negative = worse outcomes). The <strong>IQR</strong> and <strong>n</strong> beneath it show how much the studies disagree and how many back the estimate — a wide band or a small n means the evidence is thin, not that the effect is precise. When too few studies match, the card reads <strong>—</strong> rather than guessing.
               </p>
             </div>
           </div>
@@ -275,48 +261,60 @@ export default function App() {
             <div style={s.impactGrid}>
               {impactData.map((data) => {
                 const Icon = data.icon;
-                const isSevere = data.impact <= SEVERE_THRESHOLD;
-                const isModerate = data.impact <= MODERATE_THRESHOLD && data.impact > SEVERE_THRESHOLD;
+                const { pooled, insufficient } = data;
+                const color = insufficient ? '#94a3b8' : severityColor(pooled.median);
+                const isSevere = !insufficient && pooled.median <= SEVERE_THRESHOLD;
+                const isModerate = !insufficient && pooled.median <= MODERATE_THRESHOLD && pooled.median > SEVERE_THRESHOLD;
                 return (
                   <div key={data.domain} style={s.impactCard}>
                     <div style={{
                       ...s.impactIcon,
-                      background: isSevere ? '#fef2f2' : isModerate ? '#fff7ed' : '#ecfdf5',
-                      color: severityColor(data.impact),
+                      background: insufficient ? '#f1f5f9' : isSevere ? '#fef2f2' : isModerate ? '#fff7ed' : '#ecfdf5',
+                      color,
                     }}>
                       <Icon size={24} />
                     </div>
                     <h3 style={s.impactTitle}>{data.domain}</h3>
                     <p style={s.impactLabel}>{data.label}</p>
-                    <div style={{
-                      ...s.impactValue,
-                      color: severityColor(data.impact),
-                    }}>
-                      {data.impact === 0 ? 'Optimal' : `${data.impact.toFixed(1)}%`}
+                    <div style={{ ...s.impactValue, color }}>
+                      {insufficient ? '—' : `${pooled.median > 0 ? '+' : ''}${pooled.median.toFixed(1)}%`}
                     </div>
+                    <p style={s.impactStat}>
+                      {insufficient
+                        ? 'Limited data'
+                        : `IQR ${pooled.p25.toFixed(0)} to ${pooled.p75.toFixed(0)} · n=${pooled.n}`}
+                    </p>
                   </div>
                 );
               })}
             </div>
 
-            {/* Chart 1: formula-driven domain breakdown */}
-            <div style={{ ...s.chartCard, height: 340 }}>
+            {/* Chart 1: data-driven domain breakdown (pooled median + IQR error bar) */}
+            <div style={{ ...s.chartCard, height: 360 }}>
               <h2 style={s.cardTitle}>Domain Impact Breakdown</h2>
+              <p style={{ fontSize: 12, color: '#94a3b8', margin: '-12px 0 8px 0' }}>
+                Pooled median effect per domain for the selected age &amp; screen time. Whiskers show the interquartile spread across studies.
+              </p>
               <div style={{ width: '100%', height: 260 }}>
                 <ResponsiveContainer>
                   <BarChart data={impactData} margin={{ top: 10, right: 20, left: 0, bottom: 5 }}>
                     <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
                     <XAxis dataKey="domain" axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontWeight: 600, fontSize: 12 }} />
-                    <YAxis domain={[-100, 10]} axisLine={false} tickLine={false} tick={{ fill: '#94a3b8', fontSize: 11 }} tickFormatter={(val) => `${val}%`} />
+                    <YAxis domain={[-100, 60]} axisLine={false} tickLine={false} tick={{ fill: '#94a3b8', fontSize: 11 }} tickFormatter={(val) => `${val}%`} />
                     <Tooltip
                       cursor={{ fill: '#f8fafc' }}
-                      formatter={(value) => [Number(value).toFixed(1) + '%', 'Impact']}
+                      formatter={(value, _name, item) => {
+                        const p = item?.payload;
+                        if (p?.insufficient) return ['insufficient data', 'Impact'];
+                        return [`${Number(value).toFixed(1)}% (n=${p?.pooled.n})`, 'Median impact'];
+                      }}
                     />
                     <ReferenceLine y={0} stroke="#94a3b8" strokeWidth={2} />
-                    <Bar dataKey="impact" radius={[0, 0, 8, 8]} maxBarSize={50} isAnimationActive={false}>
+                    <Bar dataKey="impact" radius={[4, 4, 4, 4]} maxBarSize={50} isAnimationActive={false}>
                       {impactData.map((entry, index) => (
-                        <Cell key={`cell-${index}`} fill={severityColor(entry.impact)} />
+                        <Cell key={`cell-${index}`} fill={entry.insufficient ? '#cbd5e1' : severityColor(entry.impact)} />
                       ))}
+                      <ErrorBar dataKey="spread" width={5} strokeWidth={1.5} stroke="#475569" />
                     </Bar>
                   </BarChart>
                 </ResponsiveContainer>
@@ -371,7 +369,9 @@ export default function App() {
             </div>
 
             <div style={s.panelList}>
-              {filteredStudies.slice(0, 200).map((study) => (
+              {filteredStudies.slice(0, 200).map((study) => {
+                const impact = studyImpact(study);
+                return (
                 <div key={study.id} style={s.studyRow}>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={s.studyTitle}>{study.title}</div>
@@ -391,13 +391,14 @@ export default function App() {
                     <span style={{
                       fontWeight: 700,
                       fontSize: 14,
-                      color: study.variance < 0 ? '#ef4444' : '#10b981',
+                      color: impact == null ? '#94a3b8' : impact < 0 ? '#ef4444' : '#10b981',
                     }}>
-                      {study.variance > 0 ? '+' : ''}{study.variance.toFixed(1)}%
+                      {impact == null ? 'n/a' : `${impact > 0 ? '+' : ''}${impact.toFixed(1)}%`}
                     </span>
                   </div>
                 </div>
-              ))}
+                );
+              })}
               {filteredStudies.length > 200 && (
                 <p style={{ textAlign: 'center', color: '#94a3b8', fontSize: 13, padding: 16 }}>
                   Showing 200 of {filteredStudies.length.toLocaleString()} matching studies. Narrow your filter or search to see more.
@@ -441,6 +442,7 @@ const s: Record<string, React.CSSProperties> = {
   impactTitle: { fontSize: 13, fontWeight: 700, color: '#334155', margin: 0 },
   impactLabel: { fontSize: 11, color: '#64748b', margin: '2px 0 8px 0', height: 32 },
   impactValue: { fontSize: 24, fontWeight: 900 },
+  impactStat: { fontSize: 10, color: '#94a3b8', margin: '4px 0 0 0', fontWeight: 600 },
   chartCard: { background: '#fff', padding: 24, borderRadius: 16, border: '1px solid #e2e8f0' },
   scatterTooltip: { background: '#fff', padding: '10px 14px', borderRadius: 8, border: '1px solid #e2e8f0', boxShadow: '0 4px 12px rgba(0,0,0,0.08)' },
   toggleBtn: {
