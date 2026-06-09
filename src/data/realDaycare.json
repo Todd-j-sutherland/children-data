@@ -1,0 +1,306 @@
+[
+  {
+    "id": "https://openalex.org/W2163230315",
+    "title": "THE EFFECT OF MATERNAL EMPLOYMENT AND CHILD CARE ON CHILDREN'S COGNITIVE DEVELOPMENT*",
+    "sampleSize": 0,
+    "confidenceScore": 10,
+    "outcomeVariance": -1.8,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W2060800691",
+    "title": "Child Care Choices and Children’s Cognitive Achievement: The Case of Single Mothers",
+    "sampleSize": 0,
+    "confidenceScore": 10,
+    "outcomeVariance": -2.1,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W2147353405",
+    "title": "Closing the gap in academic readiness and achievement: the role of early childcare",
+    "sampleSize": 1863,
+    "confidenceScore": 8,
+    "outcomeVariance": 0.87,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W2164673936",
+    "title": "Attachment and play in child care centres: Reliability and validity of the attachment Q-sort for mothers and professional caregivers in Italy",
+    "sampleSize": 86,
+    "confidenceScore": 6,
+    "outcomeVariance": 0,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W2899245248",
+    "title": "Modifying the Environment and Policy Assessment and Observation (EPAO) to better capture feeding practices of family childcare home providers",
+    "sampleSize": 133,
+    "confidenceScore": 4,
+    "outcomeVariance": 9.4,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W3020906750",
+    "title": "A comparison of child development, growth and illness in home-care and day-care center settings",
+    "sampleSize": 177,
+    "confidenceScore": 3,
+    "outcomeVariance": 0,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W2027633585",
+    "title": "A cross-sectional study of children and their families in different child care environments: Some data and conclusions",
+    "sampleSize": 124,
+    "confidenceScore": 4,
+    "outcomeVariance": 0,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W3047425805",
+    "title": "Quality of life and neuropsychomotor development of infants between 4-18 months in daycare center",
+    "sampleSize": 88,
+    "confidenceScore": 3,
+    "outcomeVariance": 0,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W2399705607",
+    "title": "Child development in primary care: a surveillance proposal",
+    "sampleSize": 282,
+    "confidenceScore": 6,
+    "outcomeVariance": 0,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W3121424375",
+    "title": "Childcare Policy and Cognitive Outcomes of Children: Results from a Large Scale Quasi-Experiment on Universal Childcare in Canada",
+    "sampleSize": 17154,
+    "confidenceScore": 3,
+    "outcomeVariance": -5,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W3122364650",
+    "title": "Employment and Child Care Decisions of Mothers and the Well-being of their Children",
+    "sampleSize": 0,
+    "confidenceScore": 3,
+    "outcomeVariance": -10.4,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W4293235432",
+    "title": "The impact of time of entrance to center-based care on children’s general, language, and behavioral development",
+    "sampleSize": 3992,
+    "confidenceScore": 3,
+    "outcomeVariance": 0,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W2913833307",
+    "title": "Child development in primary care: a surveillance proposal",
+    "sampleSize": 282,
+    "confidenceScore": 3,
+    "outcomeVariance": 0,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W2277777191",
+    "title": "The effect of health education program based on Health Belief Model on the performance of Pap smear test among women referring to health care centers in Zarandieh",
+    "sampleSize": 120,
+    "confidenceScore": 4,
+    "outcomeVariance": 23.9,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W3113318259",
+    "title": "A pilot school-based health center intervention to improve asthma chronic care in high-poverty schools",
+    "sampleSize": 29,
+    "confidenceScore": 4,
+    "outcomeVariance": 0,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W4412702454",
+    "title": "Impact of the dual rapid diagnostic test for HIV and syphilis among pregnant women: a before and after health center-based study in Central Uganda (2018-2019)",
+    "sampleSize": 6011,
+    "confidenceScore": 3,
+    "outcomeVariance": 39,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W2922458489",
+    "title": "Impact of one‐day course on medical student knowledge, attitudes and comfort with point‐of‐care ultrasound‐guided procedures",
+    "sampleSize": 94,
+    "confidenceScore": 3,
+    "outcomeVariance": 13,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W3184398102",
+    "title": "Child Social Interaction with Families in Toddler Children in Child Care",
+    "sampleSize": 57,
+    "confidenceScore": 3,
+    "outcomeVariance": -14,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W2985230526",
+    "title": "Effectiveness of Educational Program Based on Planned Behavior Theory on Decreasing Intention of Hookah and Tobacco Supply among the Handlers of Public Places and Food Centers in Arak City",
+    "sampleSize": 102,
+    "confidenceScore": 3,
+    "outcomeVariance": 25.1,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W2028064547",
+    "title": "Social Development of Preschool Children in Home Care and Day Care Settings",
+    "sampleSize": 51,
+    "confidenceScore": 3,
+    "outcomeVariance": 0,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W2936711903",
+    "title": "Comparative Study of Parents' Satisfaction Rate toward Baiturrahmah Daycare Service",
+    "sampleSize": 0,
+    "confidenceScore": 3,
+    "outcomeVariance": 0,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W7120814892",
+    "title": "Evaluation of the development of children enrolled in an associate day care center in the city of São Paulo",
+    "sampleSize": 152,
+    "confidenceScore": 3,
+    "outcomeVariance": 0,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W4294199998",
+    "title": "The impact of early and late childcare experience on cognitive functions",
+    "sampleSize": 68,
+    "confidenceScore": 3,
+    "outcomeVariance": -5,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W7120412893",
+    "title": "Nutritional evolution of children attending public day care centers, São Paulo city, Brazil",
+    "sampleSize": 849,
+    "confidenceScore": 3,
+    "outcomeVariance": 50.7,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W4387568372",
+    "title": "Safety of SARS-CoV-2 test-to-stay in daycare: a regression discontinuity in time analysis",
+    "sampleSize": 50000,
+    "confidenceScore": 3,
+    "outcomeVariance": 26,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W2313500922",
+    "title": "Developing Asthma-Friendly Childcare Centers with Online Training and Evaluation",
+    "sampleSize": 650,
+    "confidenceScore": 3,
+    "outcomeVariance": 11,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W2907357662",
+    "title": "A Universal Childcare Expansion, Quality, Starting Age, and School Performance",
+    "sampleSize": 0,
+    "confidenceScore": 3,
+    "outcomeVariance": 0,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W4361285601",
+    "title": "DEVELOPMENTAL MILESTONES OF PRE-SCHOOL CHILDREN IN SELECTED DAY-CARE CENTER IN MANILA DISTRICT VI, PHILPPINES",
+    "sampleSize": 25,
+    "confidenceScore": 3,
+    "outcomeVariance": -41,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W180111692",
+    "title": "A comparison study on teacher-centered and inquiry-based instruction in science education of middle school students with learning disabilities: what is effective?",
+    "sampleSize": 30,
+    "confidenceScore": 3,
+    "outcomeVariance": -11,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W4240220033",
+    "title": "USE OF THE AGES AND STAGES QUESTIONNAIRES TO ESTABLISH INDICATORS OF CHILD DEVELOPMENT IN PUBLIC DAYCARE CENTERS IN RIO DE JANEIRO, BRAZIL",
+    "sampleSize": 60000,
+    "confidenceScore": 3,
+    "outcomeVariance": 0,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W7161937832",
+    "title": "Investigating caregivers’ young child feeding knowledge and practices, time allocated to child care, and pathways for improving children’s diets through mass media in rural Ghana",
+    "sampleSize": 143,
+    "confidenceScore": 3,
+    "outcomeVariance": 0,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W4400863054",
+    "title": "The Effect of an Educational Program Based on Protection Motivation Theory (PMT) in Adopting Preventive Behaviors from Uterine Cervical Neoplasm among Women Referring to Health Centers in Torbat Heydariyeh City",
+    "sampleSize": 200,
+    "confidenceScore": 3,
+    "outcomeVariance": 56,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W2971833039",
+    "title": "Floral Design Courses to Build Self-Esteem in Children Enrolled in the Community Child Care Center for Low-Income Families: Focused on the Accreditation Process of the Junior Florist Certification",
+    "sampleSize": 46,
+    "confidenceScore": 3,
+    "outcomeVariance": 5.4,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W4376636375",
+    "title": "تطبيق طريقة العصف الذهني على أساس الذكاء المنطقي الرياضي وأثرها على الكفاءة النحوية لطلاب التخصص الأول بمؤسسة مركز العربية باري كديري/The Implementation of The Brainstorming Method Based on Mathematical-Logical Intelligence and Its Influence on Arabic Grammar Competence in of Takhassus Class Students at Arabic Center Pare Kediri",
+    "sampleSize": 30,
+    "confidenceScore": 3,
+    "outcomeVariance": 15.46,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W3128000550",
+    "title": "Impact of intergenerational care on child physical health in China",
+    "sampleSize": 4226,
+    "confidenceScore": 3,
+    "outcomeVariance": -2.11,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W4417398722",
+    "title": "Next-Day HIV Viral Load Test Result and Linkage to Care Among Persons Living With or at Risk of HIV",
+    "sampleSize": 195,
+    "confidenceScore": 3,
+    "outcomeVariance": 0,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W3029450507",
+    "title": "Exploration of the comprehensive simulation and design of experiment teaching in pediatric nursing based on putting the students at the center position",
+    "sampleSize": 197,
+    "confidenceScore": 3,
+    "outcomeVariance": 4.33,
+    "tier": "15-40 hrs/week"
+  },
+  {
+    "id": "https://openalex.org/W7125655943",
+    "title": "THE IMPACT OF AUDIO-VISUAL MEDIA-BASED HEALTH EDUCATION USING A FAMILY CENTERED MATERNITY CARE (FCMC) APPROACH TOWARDS MOTIVATION OF WOMEN TO DO VIA TEST (VISUAL INSPECTION WITH ACETIC ACID) AS EARLY DETECTION OF CERVICAL CANCER",
+    "sampleSize": 187,
+    "confidenceScore": 3,
+    "outcomeVariance": 43.8,
+    "tier": "15-40 hrs/week"
+  }
+]
