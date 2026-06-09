@@ -123,6 +123,8 @@ export default function App() {
   const [screenTime, setScreenTime] = useState<number>(4);
   const [panelOpen, setPanelOpen] = useState(false);
   const [domainFilter, setDomainFilter] = useState<HealthDomain | 'All'>('All');
+  const [contentFilter, setContentFilter] = useState<string>('All');
+  const [sigFilter, setSigFilter] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState('');
 
   // Data-driven: each domain's impact is the pooled median effect across matching
@@ -150,12 +152,14 @@ export default function App() {
   const filteredStudies = useMemo(() => {
     let result = allStudies;
     if (domainFilter !== 'All') result = result.filter((s) => s.domain === domainFilter);
+    if (contentFilter !== 'All') result = result.filter((s) => s.contentType === contentFilter);
+    if (sigFilter !== 'All') result = result.filter((s) => s.significance === sigFilter);
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       result = result.filter((s) => s.title.toLowerCase().includes(q));
     }
     return result;
-  }, [domainFilter, searchQuery]);
+  }, [domainFilter, contentFilter, sigFilter, searchQuery]);
 
   const scatterData = useMemo(() => {
     const domainData: Record<string, ScatterPoint[]> = {};
@@ -364,15 +368,41 @@ export default function App() {
                   </button>
                 ))}
               </div>
-              <div style={{ position: 'relative' }}>
-                <Search size={14} style={{ position: 'absolute', left: 10, top: 9, color: '#94a3b8' }} />
-                <input
-                  type="text"
-                  placeholder="Search titles..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  style={s.searchInput}
-                />
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <select
+                  value={contentFilter}
+                  onChange={(e) => setContentFilter(e.target.value)}
+                  style={s.filterSelect}
+                  title="Filter by screen-media type"
+                >
+                  <option value="All">All media</option>
+                  {Object.entries(CONTENT_LABEL)
+                    .filter(([, label]) => label)
+                    .map(([value, label]) => (
+                      <option key={value} value={value}>{label}</option>
+                    ))}
+                </select>
+                <select
+                  value={sigFilter}
+                  onChange={(e) => setSigFilter(e.target.value)}
+                  style={s.filterSelect}
+                  title="Filter by statistical significance"
+                >
+                  <option value="All">Any result</option>
+                  <option value="significant">Significant</option>
+                  <option value="notSignificant">Not significant</option>
+                  <option value="unclear">Unclear</option>
+                </select>
+                <div style={{ position: 'relative' }}>
+                  <Search size={14} style={{ position: 'absolute', left: 10, top: 9, color: '#94a3b8' }} />
+                  <input
+                    type="text"
+                    placeholder="Search titles..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    style={s.searchInput}
+                  />
+                </div>
               </div>
             </div>
 
@@ -489,6 +519,11 @@ const s: Record<string, React.CSSProperties> = {
     padding: '8px 12px 8px 32px', borderRadius: 8,
     border: '1px solid #e2e8f0', fontSize: 13,
     width: 200, outline: 'none',
+  },
+  filterSelect: {
+    padding: '8px 10px', borderRadius: 8,
+    border: '1px solid #e2e8f0', fontSize: 13,
+    color: '#475569', background: '#fff', outline: 'none', cursor: 'pointer',
   },
   panelList: {
     maxHeight: 500, overflowY: 'auto', padding: '8px 0',
