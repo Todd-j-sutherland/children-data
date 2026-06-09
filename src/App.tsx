@@ -34,6 +34,46 @@ const DOMAIN_META: Record<HealthDomain, { label: string; icon: typeof Brain; des
   Physical: { label: 'BMI & Motor Skills', icon: Activity, description: 'Sedentary behavior, obesity risk, and motor-skill delays.' },
 };
 
+// AAP screen-time guidance, expressed as a recommended daily max by age. This is
+// a published clinical guideline — deliberately INDEPENDENT of the study medians,
+// which show no dose-response. It's what the sliders drive.
+type GuidelineLevel = 'within' | 'over' | 'wellOver';
+function guidelineStatus(age: number, hours: number): {
+  level: GuidelineLevel; max: number; headline: string; detail: string;
+} {
+  const max = age < 2 ? 0 : age < 5 ? 1 : 2;
+  const ageBand = age < 2 ? 'under age 2' : age < 5 ? 'ages 2–5' : 'ages 6+';
+
+  if (hours <= max) {
+    return {
+      level: 'within', max,
+      headline: 'Within the AAP guideline',
+      detail: max === 0
+        ? 'No recreational screen time is advised under age 2 (video chat aside).'
+        : `At or below the ~${max} h/day guideline for ${ageBand}.`,
+    };
+  }
+  if (age < 2) {
+    return {
+      level: 'wellOver', max,
+      headline: 'Above the AAP guideline',
+      detail: 'The AAP advises avoiding recreational screen media under age 2 (video chat aside).',
+    };
+  }
+  const over = hours - max;
+  const ratio = hours / max;
+  return {
+    level: ratio >= 2 ? 'wellOver' : 'over', max,
+    headline: 'Above the AAP guideline',
+    detail: `${hours} h/day is ${over.toFixed(1)} h over the ~${max} h/day guideline for ${ageBand} (${ratio.toFixed(1)}× the limit).`,
+  };
+}
+const GUIDELINE_COLORS: Record<GuidelineLevel, { fg: string; bg: string }> = {
+  within: { fg: '#10b981', bg: '#ecfdf5' },
+  over: { fg: '#f97316', bg: '#fff7ed' },
+  wellOver: { fg: '#ef4444', bg: '#fef2f2' },
+};
+
 // Short labels for the optional extracted fields. Empty string = don't show.
 const DESIGN_LABEL: Record<string, string> = {
   rct: 'RCT', cohort: 'Cohort', crossSectional: 'Cross-sectional', caseControl: 'Case-control', review: 'Review', other: '',
@@ -137,13 +177,13 @@ export default function App() {
     return result;
   }, [contentFilter, sigFilter]);
 
-  // Data-driven: each domain's impact is the pooled median effect across matching
-  // studies (age + dose window, with a domain-wide fallback). `spread` is the
-  // half-IQR, surfaced as an error bar so the uncertainty is visible.
+  // Each domain's impact is the quality-weighted median effect across all studies
+  // in view (the corpus has no dose-response, so we don't window by screen time).
+  // `spread` is the half-IQR, surfaced as an error bar so uncertainty is visible.
   const impactData = useMemo(
     () =>
       DOMAINS.map((domain) => {
-        const pooled = pooledImpact(analysisStudies, domain, age, screenTime);
+        const pooled = pooledImpact(analysisStudies, domain);
         const meta = DOMAIN_META[domain];
         const insufficient = pooled.scope === 'insufficient';
         return {
@@ -156,8 +196,10 @@ export default function App() {
           spread: insufficient ? 0 : Math.round(((pooled.p75 - pooled.p25) / 2) * 10) / 10,
         };
       }),
-    [analysisStudies, age, screenTime],
+    [analysisStudies],
   );
+
+  const guideline = guidelineStatus(age, screenTime);
 
   // Transparency: what the analysis is actually built on. Exposes the (mostly
   // weak) design mix and the year span so the weighting isn't a black box.
@@ -231,7 +273,7 @@ export default function App() {
             <div>
               <h1 style={s.title}>Pediatric Lifestyle Calculator</h1>
               <p style={s.subtitle}>
-                Median measured effect across {allStudies.length.toLocaleString()} studies, pooled by health domain. Move the sliders to narrow to your child's age and screen time.
+                Median measured effect across {allStudies.length.toLocaleString()} studies, pooled by health domain and weighted by study quality. Use the Evidence Filter to narrow the studies in view.
               </p>
             </div>
             <button
@@ -291,6 +333,19 @@ export default function App() {
                 <div style={s.sliderRange}>
                   <span>None</span>
                   <span>Excessive (10h+)</span>
+                </div>
+              </div>
+
+              {/* AAP-guideline banner — driven by the sliders, independent of the study medians */}
+              <div style={{ ...s.guidelineBanner, background: GUIDELINE_COLORS[guideline.level].bg }}>
+                <div style={{ fontSize: 13, fontWeight: 700, color: GUIDELINE_COLORS[guideline.level].fg }}>
+                  {guideline.headline}
+                </div>
+                <div style={{ fontSize: 12, color: '#64748b', marginTop: 3, lineHeight: 1.4 }}>
+                  {guideline.detail}
+                </div>
+                <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 6 }}>
+                  Based on AAP guidance — separate from the study medians on the right.
                 </div>
               </div>
             </div>
@@ -405,7 +460,7 @@ export default function App() {
             <div style={{ ...s.chartCard, height: 360 }}>
               <h2 style={s.cardTitle}>Domain Impact Breakdown</h2>
               <p style={{ fontSize: 12, color: '#94a3b8', margin: '-12px 0 8px 0' }}>
-                Pooled median effect per domain for the selected age &amp; screen time. Whiskers show the interquartile spread across studies.
+                Pooled median effect per domain across the studies in view. Whiskers show the interquartile spread across studies.
               </p>
               <div style={{ width: '100%', height: 260 }}>
                 <ResponsiveContainer>
@@ -562,6 +617,9 @@ const s: Record<string, React.CSSProperties> = {
   evidenceStrip: {
     background: '#fff', border: '1px solid #e2e8f0', borderRadius: 12,
     padding: '10px 16px', fontSize: 12, color: '#64748b', lineHeight: 1.5,
+  },
+  guidelineBanner: {
+    borderRadius: 10, padding: '12px 14px', marginTop: 4,
   },
   chartCard: { background: '#fff', padding: 24, borderRadius: 16, border: '1px solid #e2e8f0' },
   scatterTooltip: { background: '#fff', padding: '10px 14px', borderRadius: 8, border: '1px solid #e2e8f0', boxShadow: '0 4px 12px rgba(0,0,0,0.08)' },

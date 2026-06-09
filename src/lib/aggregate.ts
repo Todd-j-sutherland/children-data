@@ -14,7 +14,7 @@
 import type { Study, HealthDomain, StudyDesign } from '../types/research.ts';
 import { studyImpact } from './effectSize.ts';
 
-export type PoolScope = 'matched' | 'domain' | 'insufficient';
+export type PoolScope = 'ok' | 'insufficient';
 
 export interface PooledResult {
   /** Sample-size-weighted median impact on the [-100, 100] display scale. */
@@ -24,12 +24,7 @@ export interface PooledResult {
   p75: number;
   /** How many studies backed this estimate (unweighted count). */
   n: number;
-  /**
-   * Which pool produced it:
-   * - 'matched'      = studies near the selected age AND screen-time dose
-   * - 'domain'       = fell back to all studies in the domain (dose data too sparse)
-   * - 'insufficient' = not enough studies to say anything
-   */
+  /** 'ok' = enough studies to report; 'insufficient' = too few to say anything. */
   scope: PoolScope;
 }
 
@@ -38,12 +33,8 @@ interface WeightedValue {
   w: number;
 }
 
-// Windows for the dose/age-specific pool, and the minimum study counts before we
-// trust a pool rather than degrading to a broader (more honest) one.
-const AGE_BAND_YEARS = 3;
-const DOSE_BAND_HOURS = 1.5;
-const MIN_MATCHED = 8;
-const MIN_DOMAIN = 3;
+// Minimum studies before we'll report a domain estimate at all.
+const MIN_STUDIES = 3;
 
 const round1 = (x: number) => Math.round(x * 10) / 10;
 
@@ -118,32 +109,22 @@ function summarize(values: WeightedValue[], scope: PoolScope): PooledResult {
 }
 
 /**
- * Pool the corpus for one domain at a given age + dose. Tries an age/dose-specific
- * window first, then falls back to the whole domain, then reports insufficient.
+ * Pool all studies in a domain into one quality-weighted estimate.
+ *
+ * Note: this deliberately does NOT window by screen-time dose. The corpus shows
+ * no dose-response (effect vs. reported dose correlates at ~0), and dose is
+ * missing for ~half of studies — so windowing by dose produced misleading,
+ * non-monotonic numbers. The honest estimate is the domain-wide median.
  */
-export function pooledImpact(
-  studies: Study[],
-  domain: HealthDomain,
-  age: number,
-  dose: number,
-): PooledResult {
-  const inDomain = studies
+export function pooledImpact(studies: Study[], domain: HealthDomain): PooledResult {
+  const pool = studies
     .filter((s) => s.domain === domain)
     .map((s) => ({ s, v: studyImpact(s) }))
     .filter((x): x is { s: Study; v: number } => x.v !== null)
-    .map((x) => ({ s: x.s, v: x.v, w: studyWeight(x.s) }));
+    .map((x) => ({ v: x.v, w: studyWeight(x.s) }));
 
-  // Age/dose-specific pool: requires a known dose (dailyHours > 0) within the
-  // dose window, and either a matching age or an unreported age (meanAge 0).
-  const matched = inDomain.filter(
-    (x) =>
-      x.s.dailyHours > 0 &&
-      Math.abs(x.s.dailyHours - dose) <= DOSE_BAND_HOURS &&
-      (x.s.meanAge === 0 || Math.abs(x.s.meanAge - age) <= AGE_BAND_YEARS),
-  );
-
-  if (matched.length >= MIN_MATCHED) return summarize(matched, 'matched');
-  if (inDomain.length >= MIN_DOMAIN) return summarize(inDomain, 'domain');
-
-  return { median: 0, p25: 0, p75: 0, n: inDomain.length, scope: 'insufficient' };
+  if (pool.length < MIN_STUDIES) {
+    return { median: 0, p25: 0, p75: 0, n: pool.length, scope: 'insufficient' };
+  }
+  return summarize(pool, 'ok');
 }
