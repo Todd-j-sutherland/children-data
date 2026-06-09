@@ -65,7 +65,7 @@ const DoseResponseChart = memo(function DoseResponseChart({
       </p>
       <div style={{ width: '100%', height: 360 }}>
         <ResponsiveContainer>
-          <ScatterChart margin={{ top: 10, right: 20, left: 0, bottom: 10 }}>
+          <ScatterChart margin={{ top: 8, right: 20, left: 0, bottom: 28 }}>
             <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
             <XAxis
               type="number" dataKey="hours" name="Daily Screen Time"
@@ -98,7 +98,7 @@ const DoseResponseChart = memo(function DoseResponseChart({
                 );
               }}
             />
-            <Legend wrapperStyle={{ fontSize: 12 }} />
+            <Legend verticalAlign="top" align="center" height={28} wrapperStyle={{ fontSize: 12, paddingBottom: 8 }} />
             {DOMAINS.map((domain) => (
               <Scatter
                 key={domain}
@@ -257,7 +257,7 @@ export default function App() {
                 What do these numbers mean?
               </h3>
               <p style={s.infoText}>
-                Each card shows the <strong>median effect</strong> across the matching studies, normalized to a common scale (negative = worse outcomes) and <strong>weighted by study size</strong> so larger cohorts count more. The <strong>IQR</strong> and <strong>n</strong> beneath it show how much the studies disagree and how many back the estimate — a wide band or a small n means the evidence is thin, not that the effect is precise. When too few studies match, the card reads <strong>—</strong> rather than guessing.
+                Each card shows the <strong>median effect</strong> across the matching studies, normalized to a common scale (negative = worse outcomes) and <strong>weighted by study size and design</strong> so larger cohorts and stronger designs (RCTs &gt; cohort &gt; cross-sectional) count more. The <strong>IQR</strong> and <strong>n</strong> beneath it show how much the studies disagree and how many back the estimate — a wide band or a small n means the evidence is thin, not that the effect is precise. When too few studies match, the card reads <strong>—</strong> rather than guessing.
               </p>
             </div>
           </div>

@@ -11,7 +11,7 @@
  * mega-study can't completely swamp the rest.
  */
 
-import type { Study, HealthDomain } from '../types/research.ts';
+import type { Study, HealthDomain, StudyDesign } from '../types/research.ts';
 import { studyImpact } from './effectSize.ts';
 
 export type PoolScope = 'matched' | 'domain' | 'insufficient';
@@ -47,14 +47,32 @@ const MIN_DOMAIN = 3;
 
 const round1 = (x: number) => Math.round(x * 10) / 10;
 
+// Evidence-strength multiplier by study design. The screen-time literature is
+// ~70% cross-sectional, so giving RCTs/cohorts more pull moves the estimate
+// toward the stronger (causal) evidence. Unknown/legacy design -> 1 (neutral).
+const DESIGN_WEIGHT: Record<StudyDesign, number> = {
+  rct: 3,
+  cohort: 2,
+  caseControl: 1.5,
+  crossSectional: 1,
+  review: 1,
+  other: 1,
+};
+
 /**
- * Quality weight for a study: larger samples carry more weight, sqrt-damped so a
- * mega-cohort doesn't fully swamp smaller studies. Studies with no reported
- * sample size (including legacy records that predate the field) get the floor
- * weight of 1, so pooling reduces to an unweighted median when sizes are unknown.
+ * Quality weight for a study = sample-size weight × design-tier weight.
+ *
+ * - Sample size: sqrt-damped so a mega-cohort doesn't fully swamp the pool;
+ *   floor of 1 so studies with no reported size still count.
+ * - Design tier: RCT 3× … cross-sectional 1× (see DESIGN_WEIGHT).
+ *
+ * Both components default to neutral for legacy records that predate the fields,
+ * so pooling gracefully reduces to the prior behaviour when they're absent.
  */
 function studyWeight(s: Study): number {
-  return Math.sqrt(Math.max(1, s.sampleSize ?? 0));
+  const sizeWeight = Math.sqrt(Math.max(1, s.sampleSize ?? 0));
+  const designWeight = s.studyDesign ? DESIGN_WEIGHT[s.studyDesign] : 1;
+  return sizeWeight * designWeight;
 }
 
 /**
