@@ -201,6 +201,19 @@ export default function App() {
 
   const guideline = guidelineStatus(age, screenTime);
 
+  // Auto-scale the bar-chart Y-axis to the data (medians are small, ~-3..-18%),
+  // with a minimum span so tiny values aren't over-zoomed — otherwise everything
+  // looks flat against a fixed [-100, 60] axis.
+  const barRange = useMemo<[number, number]>(() => {
+    const vals = impactData.filter((d) => !d.insufficient);
+    if (vals.length === 0) return [-20, 10];
+    const lo = Math.min(...vals.map((d) => d.impact - d.spread));
+    const hi = Math.max(0, ...vals.map((d) => d.impact + d.spread));
+    const lowBound = Math.min(-10, Math.floor((lo - 2) / 5) * 5);
+    const highBound = Math.max(5, Math.ceil((hi + 2) / 5) * 5);
+    return [lowBound, highBound];
+  }, [impactData]);
+
   // Transparency: what the analysis is actually built on. Exposes the (mostly
   // weak) design mix and the year span so the weighting isn't a black box.
   const evidenceBase = useMemo(() => {
@@ -467,7 +480,7 @@ export default function App() {
                   <BarChart data={impactData} margin={{ top: 10, right: 20, left: 0, bottom: 5 }}>
                     <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
                     <XAxis dataKey="domain" axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontWeight: 600, fontSize: 12 }} />
-                    <YAxis domain={[-100, 60]} axisLine={false} tickLine={false} tick={{ fill: '#94a3b8', fontSize: 11 }} tickFormatter={(val) => `${val}%`} />
+                    <YAxis domain={barRange} axisLine={false} tickLine={false} tick={{ fill: '#94a3b8', fontSize: 11 }} tickFormatter={(val) => `${val}%`} />
                     <Tooltip
                       cursor={{ fill: '#f8fafc' }}
                       formatter={(value, _name, item) => {
