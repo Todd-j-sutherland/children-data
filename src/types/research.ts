@@ -3,6 +3,13 @@ import type { EffectType, EffectDirection } from '../lib/effectSize.ts';
 /** Specific health domain affected by screen time */
 export type HealthDomain = 'Cognitive' | 'Behavioral' | 'Sleep' | 'Physical';
 
+/** Study design, ordered loosely by evidence strength (rct strongest). */
+export type StudyDesign = 'rct' | 'cohort' | 'crossSectional' | 'caseControl' | 'review' | 'other';
+/** Whether the reported primary effect was statistically significant. */
+export type Significance = 'significant' | 'notSignificant' | 'unclear';
+/** Primary kind of screen media examined. */
+export type ContentType = 'tv' | 'tablet' | 'mobile' | 'computer' | 'gaming' | 'educational' | 'mixed' | 'unspecified';
+
 /** A single academic study with LLM-extracted domain-specific metrics */
 export interface Study {
   /** Unique OpenAlex identifier */
@@ -36,6 +43,20 @@ export interface Study {
   effectDirection?: EffectDirection;
   /** Extracted participant sample size (0 if not reported). Used for quality weighting. */
   sampleSize?: number;
+  /** Study design (evidence-strength signal). Optional for backward compatibility. */
+  studyDesign?: StudyDesign;
+  /** Whether the primary effect was statistically significant. */
+  significance?: Significance;
+  /** Confidence interval of the primary effect on its native scale (null if not reported). */
+  ciLow?: number | null;
+  ciHigh?: number | null;
+  /** Primary screen-media type examined. */
+  contentType?: ContentType;
+  /** Participant age range in years (0 if not reported). */
+  ageMin?: number;
+  ageMax?: number;
+  /** Publication year (enriched from OpenAlex; 0 if unknown). */
+  publicationYear?: number;
   /** Citation-weight bucket (1-10) derived from cited_by_count. NOT a confidence in the finding. */
   citationScore: number;
   /** LLM's own confidence (1-10) in the extraction quality */

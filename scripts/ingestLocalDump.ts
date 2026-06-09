@@ -13,6 +13,11 @@ import {
   type EffectType,
   type EffectDirection,
 } from '../src/lib/effectSize.ts';
+import type {
+  StudyDesign,
+  Significance,
+  ContentType,
+} from '../src/types/research.ts';
 
 // Types
 
@@ -36,6 +41,15 @@ interface Study {
   effectDirection: EffectDirection;
   /** Participant sample size (0 if not reported). For quality weighting. */
   sampleSize: number;
+  studyDesign: StudyDesign;
+  significance: Significance;
+  ciLow: number | null;
+  ciHigh: number | null;
+  contentType: ContentType;
+  ageMin: number;
+  ageMax: number;
+  /** Filled in after extraction from OpenAlex (0 if unknown). */
+  publicationYear: number;
   citationScore: number;
   evaluationConfidence: number;
 }
@@ -49,6 +63,13 @@ interface LLMEvaluation {
   effectValue: number;
   effectDirection: EffectDirection;
   sampleSize: number;
+  studyDesign: StudyDesign;
+  significance: Significance;
+  ciLow: number | null;
+  ciHigh: number | null;
+  contentType: ContentType;
+  ageMin: number;
+  ageMax: number;
   evaluationConfidence: number;
 }
 
@@ -62,10 +83,10 @@ interface ParsedStudy {
 // Configuration
 
 const DUMP_PATH = resolve(import.meta.dirname, '../study-dump.md');
-const OUTPUT_PATH = resolve(import.meta.dirname, '../src/data/realStudies.json');
+const DEFAULT_OUTPUT_PATH = resolve(import.meta.dirname, '../src/data/realStudies.json');
 
-// How many parsed studies to send to the LLM. Each costs an API call + ~500ms,
-// so cap it while iterating. Override with INGEST_LIMIT=all (or 0) for the full set.
+// How many parsed studies to send to the LLM. Each costs an API call, so cap it
+// while iterating. Override with INGEST_LIMIT=all (or 0) for the full set.
 const INGEST_LIMIT = (() => {
   const raw = process.env.INGEST_LIMIT;
   if (raw === undefined) return 300;
@@ -73,6 +94,18 @@ const INGEST_LIMIT = (() => {
   const n = Number(raw);
   return Number.isFinite(n) && n > 0 ? n : 300;
 })();
+
+// Skip the first N parsed studies (for sharding across processes if desired).
+const INGEST_OFFSET = Math.max(0, Number(process.env.INGEST_OFFSET) || 0);
+
+// How many DeepSeek requests to keep in flight at once. This is the throughput
+// lever — the API, not a sleep, is the limiter. Default 5; raise via CONCURRENCY.
+const CONCURRENCY = Math.max(1, Number(process.env.CONCURRENCY) || 5);
+
+// Optional output override (e.g. realStudies.part-0.json) for sharded runs.
+const OUTPUT_PATH = process.env.INGEST_OUTPUT
+  ? resolve(process.cwd(), process.env.INGEST_OUTPUT)
+  : DEFAULT_OUTPUT_PATH;
 
 // DeepSeek client
 
@@ -135,6 +168,31 @@ Output ONLY a JSON object with these exact fields:
     "none" — the study explicitly found no significant association (a genuine null result),
       OR effectType is "none". Do NOT default to "worse" when unsure — use "none".
 - "sampleSize" (number): The total number of child participants. If not reported, default to 0.
+- "studyDesign" (string): The study design. Must be exactly one of:
+    "rct" — randomized controlled trial / experiment with random assignment.
+    "cohort" — longitudinal / prospective / follow-up observational study.
+    "crossSectional" — survey / one-time observational snapshot / correlational survey.
+    "caseControl" — compares a group with an outcome to a control group retrospectively.
+    "review" — systematic review, meta-analysis, or narrative review.
+    "other" — anything else, or design not stated.
+- "significance" (string): Was the primary reported effect statistically significant? One of:
+    "significant" — p < 0.05, or a confidence interval that excludes the null (1.0 for ratios, 0 for differences).
+    "notSignificant" — explicitly non-significant, or a CI that includes the null.
+    "unclear" — significance not reported or ambiguous.
+- "ciLow" (number or null): Lower bound of the confidence interval of the primary effect, on the
+    effect's NATIVE scale (the OR/d/r/% — same units as effectValue). null if no CI is reported.
+- "ciHigh" (number or null): Upper bound of that confidence interval. null if not reported.
+- "contentType" (string): The PRIMARY type of screen media examined. One of:
+    "tv" — television / broadcast / video / DVD.
+    "tablet" — tablet / touchscreen.
+    "mobile" — smartphone / handheld phone.
+    "computer" — desktop / laptop computer.
+    "gaming" — video games / console gaming.
+    "educational" — explicitly educational/learning programs or apps.
+    "mixed" — general "screen time" combining multiple device types.
+    "unspecified" — device/content type not stated.
+- "ageMin" (number): Youngest participant age in years (0 if not reported).
+- "ageMax" (number): Oldest participant age in years (0 if not reported).
 - "evaluationConfidence" (number): 1-10. 10 = explicit numbers clearly stated. 1 = no usable data.
 
 Do not convert between statistic types yourself — report the raw number and its type; the
@@ -151,9 +209,29 @@ function validateEffectDirection(value: unknown): EffectDirection {
   return value === 'worse' || value === 'better' ? value : 'none';
 }
 
+const STUDY_DESIGNS: StudyDesign[] = ['rct', 'cohort', 'crossSectional', 'caseControl', 'review', 'other'];
+function validateStudyDesign(value: unknown): StudyDesign {
+  return STUDY_DESIGNS.includes(value as StudyDesign) ? (value as StudyDesign) : 'other';
+}
+
+function validateSignificance(value: unknown): Significance {
+  return value === 'significant' || value === 'notSignificant' ? value : 'unclear';
+}
+
+const CONTENT_TYPES: ContentType[] = ['tv', 'tablet', 'mobile', 'computer', 'gaming', 'educational', 'mixed', 'unspecified'];
+function validateContentType(value: unknown): ContentType {
+  return CONTENT_TYPES.includes(value as ContentType) ? (value as ContentType) : 'unspecified';
+}
+
+function numOrNull(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
 const EMPTY_EVAL: LLMEvaluation = {
   meanAge: 0, dailyHours: 0, domain: 'Cognitive',
-  effectType: 'none', effectValue: 0, effectDirection: 'none', sampleSize: 0, evaluationConfidence: 1,
+  effectType: 'none', effectValue: 0, effectDirection: 'none', sampleSize: 0,
+  studyDesign: 'other', significance: 'unclear', ciLow: null, ciHigh: null,
+  contentType: 'unspecified', ageMin: 0, ageMax: 0, evaluationConfidence: 1,
 };
 
 async function evaluateStudyOutcomes(
@@ -191,6 +269,13 @@ async function evaluateStudyOutcomes(
       effectValue: typeof parsed.effectValue === 'number' ? Math.abs(parsed.effectValue) : 0,
       effectDirection: validateEffectDirection(parsed.effectDirection),
       sampleSize: typeof parsed.sampleSize === 'number' ? Math.max(0, Math.round(parsed.sampleSize)) : 0,
+      studyDesign: validateStudyDesign(parsed.studyDesign),
+      significance: validateSignificance(parsed.significance),
+      ciLow: numOrNull(parsed.ciLow),
+      ciHigh: numOrNull(parsed.ciHigh),
+      contentType: validateContentType(parsed.contentType),
+      ageMin: typeof parsed.ageMin === 'number' ? Math.max(0, Math.min(18, parsed.ageMin)) : 0,
+      ageMax: typeof parsed.ageMax === 'number' ? Math.max(0, Math.min(18, parsed.ageMax)) : 0,
       evaluationConfidence:
         typeof parsed.evaluationConfidence === 'number'
           ? Math.min(10, Math.max(1, Math.round(parsed.evaluationConfidence)))
@@ -202,84 +287,165 @@ async function evaluateStudyOutcomes(
   }
 }
 
+// Concurrency + resilience
+
+/** Retry an async op with exponential backoff (for transient 429/5xx/network errors). */
+async function withRetry<T>(fn: () => Promise<T>, tries = 4): Promise<T> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < tries; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      if (attempt < tries - 1) await sleep(500 * 2 ** attempt);
+    }
+  }
+  throw lastErr;
+}
+
+/** Run `fn` over `items` with at most `limit` in flight; preserves input order. */
+async function mapPool<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let cursor = 0;
+  async function worker(): Promise<void> {
+    while (true) {
+      const i = cursor++;
+      if (i >= items.length) return;
+      results[i] = await fn(items[i], i);
+    }
+  }
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, () => worker()),
+  );
+  return results;
+}
+
+/** Short OpenAlex id (W…) from a full URL id. */
+function shortId(id: string): string {
+  return id.split('/').pop() ?? id;
+}
+
+/** Enrich studies in place with publication_year from OpenAlex (public, no key). */
+async function enrichPublicationYears(studies: Study[]): Promise<void> {
+  const yearById = new Map<string, number>();
+  const ids = studies.map((s) => shortId(s.id));
+  const CHUNK = 50;
+  for (let i = 0; i < ids.length; i += CHUNK) {
+    const chunk = ids.slice(i, i + CHUNK);
+    const url = `https://api.openalex.org/works?filter=openalex_id:${chunk.join('|')}&select=id,publication_year&per-page=${CHUNK}`;
+    try {
+      const res = await withRetry(() => fetch(url));
+      if (!res.ok) continue;
+      const data = (await res.json()) as {
+        results?: { id: string; publication_year: number }[];
+      };
+      for (const r of data.results ?? []) {
+        if (typeof r.publication_year === 'number') {
+          yearById.set(shortId(r.id), r.publication_year);
+        }
+      }
+    } catch {
+      /* leave these years at 0 */
+    }
+    await sleep(150);
+  }
+  for (const s of studies) s.publicationYear = yearById.get(shortId(s.id)) ?? 0;
+}
+
 // Main
+
+type WorkResult =
+  | { kind: 'kept'; study: Study }
+  | { kind: 'skipRegex' }
+  | { kind: 'skipLLM' };
 
 async function main(): Promise<void> {
   console.log(`Parsing: ${DUMP_PATH}`);
   const allParsed = parseStudyDump(DUMP_PATH);
-  const parsed =
-    INGEST_LIMIT === Infinity ? allParsed : allParsed.slice(0, INGEST_LIMIT);
+  const sliced = allParsed.slice(
+    INGEST_OFFSET,
+    INGEST_LIMIT === Infinity ? undefined : INGEST_OFFSET + INGEST_LIMIT,
+  );
   console.log(
-    `Parsed ${allParsed.length} studies from markdown dump` +
-      (parsed.length < allParsed.length
-        ? ` — processing first ${parsed.length} (INGEST_LIMIT=${INGEST_LIMIT}; set INGEST_LIMIT=all for the full set)\n`
-        : `\n`),
+    `Parsed ${allParsed.length} studies — processing ${sliced.length} ` +
+      `(offset ${INGEST_OFFSET}, concurrency ${CONCURRENCY}). ` +
+      `Set INGEST_LIMIT=all for the full set.\n`,
   );
 
-  const studies: Study[] = [];
-  let skippedLLM = 0;
-  let skippedRegex = 0;
   const startTime = Date.now();
+  let done = 0;
+  let kept = 0;
 
-  for (let i = 0; i < parsed.length; i++) {
-    const p = parsed[i];
-    const eta =
-      i > 0
-        ? (((Date.now() - startTime) / i) * (parsed.length - i) / 1000).toFixed(0)
-        : '?';
-
-    console.log(`[${i + 1}/${parsed.length}] ${p.title.slice(0, 70)} (ETA: ${eta}s)`);
-
+  const results = await mapPool(sliced, CONCURRENCY, async (p): Promise<WorkResult> => {
     if (!hasQuantitativeData(p.abstract)) {
-      console.log('  SKIP (no quantitative data)');
-      skippedRegex++;
-      continue;
+      done++;
+      return { kind: 'skipRegex' };
     }
 
-    const evaluation = await evaluateStudyOutcomes(p.abstract);
+    let evaluation: LLMEvaluation;
+    try {
+      evaluation = await withRetry(() => evaluateStudyOutcomes(p.abstract));
+    } catch (err) {
+      done++;
+      console.log(`  ERR ${shortId(p.id)}: ${(err as Error).message}`);
+      return { kind: 'skipLLM' };
+    }
 
     if (evaluation.evaluationConfidence <= 2) {
-      console.log(`  SKIP (LLM confidence: ${evaluation.evaluationConfidence}/10)`);
-      skippedLLM++;
-      if (i < parsed.length - 1) await sleep(500);
-      continue;
+      done++;
+      return { kind: 'skipLLM' };
     }
 
-    const variance = effectToImpact(evaluation);
-    const varianceLabel =
-      variance === null
-        ? 'n/a (no usable result)'
-        : `${variance > 0 ? '+' : ''}${variance.toFixed(1)}%`;
-
-    console.log(
-      `  KEEP | age: ${evaluation.meanAge.toFixed(1)}y | ${evaluation.dailyHours.toFixed(1)}h/day | domain: ${evaluation.domain} | ${evaluation.effectType} -> variance: ${varianceLabel} | LLM conf: ${evaluation.evaluationConfidence}/10 | cite: ${citationsToConfidence(p.citations)}/10`,
-    );
-
-    studies.push({
+    const study: Study = {
       id: p.id,
       title: p.title,
       meanAge: evaluation.meanAge,
       dailyHours: evaluation.dailyHours,
       domain: evaluation.domain,
-      variance,
+      variance: effectToImpact(evaluation),
       effectType: evaluation.effectType,
       effectValue: evaluation.effectValue,
       effectDirection: evaluation.effectDirection,
       sampleSize: evaluation.sampleSize,
+      studyDesign: evaluation.studyDesign,
+      significance: evaluation.significance,
+      ciLow: evaluation.ciLow,
+      ciHigh: evaluation.ciHigh,
+      contentType: evaluation.contentType,
+      ageMin: evaluation.ageMin,
+      ageMax: evaluation.ageMax,
+      publicationYear: 0, // filled by enrichPublicationYears
       citationScore: citationsToConfidence(p.citations),
       evaluationConfidence: evaluation.evaluationConfidence,
-    });
+    };
+    done++;
+    kept++;
+    if (done % 25 === 0 || done === sliced.length) {
+      console.log(`  …${done}/${sliced.length} processed (kept ${kept})`);
+    }
+    return { kind: 'kept', study };
+  });
 
-    if (i < parsed.length - 1) await sleep(500);
-  }
+  const studies = results
+    .filter((r): r is { kind: 'kept'; study: Study } => r.kind === 'kept')
+    .map((r) => r.study);
+  const skippedRegex = results.filter((r) => r.kind === 'skipRegex').length;
+  const skippedLLM = results.filter((r) => r.kind === 'skipLLM').length;
+
+  console.log(`\nEnriching ${studies.length} studies with publication year (OpenAlex)…`);
+  await enrichPublicationYears(studies);
 
   writeFileSync(OUTPUT_PATH, JSON.stringify(studies, null, 2), 'utf-8');
 
   const elapsed = ((Date.now() - startTime) / 1000).toFixed(0);
   console.log(`\nDone in ${elapsed}s`);
-  console.log(`  Parsed:        ${parsed.length}`);
+  console.log(`  Processed:     ${sliced.length}`);
   console.log(`  Kept:          ${studies.length}`);
-  console.log(`  Skipped (LLM): ${skippedLLM} (confidence <= 2)`);
+  console.log(`  Skipped (LLM): ${skippedLLM} (confidence <= 2 or error)`);
   console.log(`  Skipped (RGX): ${skippedRegex} (no quantitative data)`);
   console.log(`  Output:        ${OUTPUT_PATH}`);
 }

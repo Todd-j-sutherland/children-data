@@ -34,6 +34,14 @@ const DOMAIN_META: Record<HealthDomain, { label: string; icon: typeof Brain; des
   Physical: { label: 'BMI & Motor Skills', icon: Activity, description: 'Sedentary behavior, obesity risk, and motor-skill delays.' },
 };
 
+// Short labels for the optional extracted fields. Empty string = don't show.
+const DESIGN_LABEL: Record<string, string> = {
+  rct: 'RCT', cohort: 'Cohort', crossSectional: 'Cross-sectional', caseControl: 'Case-control', review: 'Review', other: '',
+};
+const CONTENT_LABEL: Record<string, string> = {
+  tv: 'TV', tablet: 'Tablet', mobile: 'Mobile', computer: 'Computer', gaming: 'Gaming', educational: 'Educational', mixed: 'Mixed', unspecified: '',
+};
+
 type ScatterPoint = { hours: number; variance: number; title: string; n: number };
 
 // Memoized so it never re-renders on slider drags / search keystrokes — its data
@@ -378,6 +386,10 @@ export default function App() {
                     <div style={s.studyMeta}>
                       Age: {study.meanAge.toFixed(1)}y &middot; {study.dailyHours.toFixed(1)}h/day
                       &middot; cited {study.citationScore}/10
+                      {study.publicationYear ? ` · ${study.publicationYear}` : ''}
+                      {study.studyDesign && DESIGN_LABEL[study.studyDesign] ? ` · ${DESIGN_LABEL[study.studyDesign]}` : ''}
+                      {study.contentType && CONTENT_LABEL[study.contentType] ? ` · ${CONTENT_LABEL[study.contentType]}` : ''}
+                      {study.significance === 'notSignificant' ? ' · n.s.' : ''}
                     </div>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
