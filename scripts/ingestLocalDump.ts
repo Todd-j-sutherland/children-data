@@ -13,13 +13,23 @@ import {
 
 type HealthDomain = 'Cognitive' | 'Behavioral' | 'Sleep' | 'Physical';
 
+/** Raw effect-size statistic the LLM extracts; converted to `variance` in code. */
+type EffectType = 'percent' | 'oddsRatio' | 'cohensD' | 'correlation' | 'none';
+type EffectDirection = 'worse' | 'better' | 'none';
+
 interface Study {
   id: string;
   title: string;
   meanAge: number;
   dailyHours: number;
   domain: HealthDomain;
-  variance: number;
+  /**
+   * Signed percentage effect on the domain (negative = worse).
+   * `null` means the study reported no usable quantitative result (drop from
+   * charts). `0` means the study measured the outcome and found ~no effect
+   * (keep — a genuine null finding).
+   */
+  variance: number | null;
   citationScore: number;
   evaluationConfidence: number;
 }
@@ -28,7 +38,10 @@ interface LLMEvaluation {
   meanAge: number;
   dailyHours: number;
   domain: HealthDomain;
-  variance: number;
+  /** Raw statistic type + magnitude + direction, converted deterministically below. */
+  effectType: EffectType;
+  effectValue: number;
+  effectDirection: EffectDirection;
   evaluationConfidence: number;
 }
 
@@ -89,21 +102,80 @@ Output ONLY a JSON object with these exact fields:
     "Behavioral" — mood, aggression, hyperactivity, emotional dysregulation, social withdrawal, conduct.
     "Sleep" — sleep duration, latency, circadian rhythms, bedtime resistance, nighttime waking.
     "Physical" — BMI, obesity, motor skills, physical activity, sedentary behavior, musculoskeletal.
-- "variance" (number): A percentage between -100 and 100. Negative = screen time harms this domain. Convert odds ratios and Cohen's d to approximate percentages. Default 0 if no quantitative result.
+- "effectType" (string): The TYPE of the primary effect statistic reported. Must be exactly one of:
+    "percent" — a percentage change / relative risk reduction stated directly as a %.
+    "oddsRatio" — an odds ratio or relative risk (e.g., OR = 1.8).
+    "cohensD" — a standardized mean difference (Cohen's d / Hedges' g).
+    "correlation" — a correlation coefficient r (between -1 and 1).
+    "none" — the abstract reports NO usable quantitative effect size. Use this for purely
+      qualitative/review papers, OR when the study measured the outcome but no number is given.
+- "effectValue" (number): The raw magnitude of that statistic, as reported (always >= 0).
+    For "percent" give the percentage (e.g., 12). For "oddsRatio" give the ratio (e.g., 1.8 or 0.6).
+    For "cohensD" give |d| (e.g., 0.4). For "correlation" give |r| (e.g., 0.3). For "none" give 0.
+- "effectDirection" (string): Does MORE screen time make this domain WORSE or BETTER? Must be one of:
+    "worse" — more screen time is associated with worse outcomes (the usual case).
+    "better" — more screen time is associated with better outcomes.
+    "none" — the study explicitly found no significant association (a genuine null result),
+      OR effectType is "none". Do NOT default to "worse" when unsure — use "none".
 - "evaluationConfidence" (number): 1-10. 10 = explicit numbers clearly stated. 1 = no usable data.
 
-Do not include any text outside the JSON object.`;
+Do not convert between statistic types yourself — report the raw number and its type; the
+calling code performs the conversion. Do not include any text outside the JSON object.`;
+
+function validateEffectType(value: unknown): EffectType {
+  return value === 'percent' || value === 'oddsRatio' || value === 'cohensD' ||
+    value === 'correlation' || value === 'none'
+    ? value
+    : 'none';
+}
+
+function validateEffectDirection(value: unknown): EffectDirection {
+  return value === 'worse' || value === 'better' ? value : 'none';
+}
+
+/**
+ * Deterministically convert a raw effect statistic into a signed percentage
+ * effect (negative = worse). Returns `null` when there is no usable result, so
+ * downstream code can distinguish "no data" from a genuine zero effect.
+ *
+ * The magnitude formulas are deliberately fixed (not LLM-judged) so identical
+ * statistics always map to identical percentages:
+ *   percent      -> the percentage itself
+ *   correlation  -> |r| * 100
+ *   cohensD      -> |d| * 30   (d≈0.2→6%, 0.5→15%, 0.8→24%)
+ *   oddsRatio    -> |OR - 1| * 100, capped at 100
+ */
+function effectToVariance(e: LLMEvaluation): number | null {
+  if (e.effectType === 'none') return null;
+
+  let magnitude: number;
+  switch (e.effectType) {
+    case 'percent': magnitude = Math.abs(e.effectValue); break;
+    case 'correlation': magnitude = Math.abs(e.effectValue) * 100; break;
+    case 'cohensD': magnitude = Math.abs(e.effectValue) * 30; break;
+    case 'oddsRatio': magnitude = Math.abs(e.effectValue - 1) * 100; break;
+  }
+  magnitude = Math.min(100, magnitude);
+
+  const sign = e.effectDirection === 'worse' ? -1 : e.effectDirection === 'better' ? 1 : 0;
+  return Math.min(100, Math.max(-100, sign * magnitude));
+}
+
+const EMPTY_EVAL: LLMEvaluation = {
+  meanAge: 0, dailyHours: 0, domain: 'Cognitive',
+  effectType: 'none', effectValue: 0, effectDirection: 'none', evaluationConfidence: 1,
+};
 
 async function evaluateStudyOutcomes(
   abstractText: string,
 ): Promise<LLMEvaluation> {
   if (!deepseek) {
     console.warn('  WARN: DEEPSEEK_API_KEY not set - returning mock values');
-    return { meanAge: 4, dailyHours: 2, domain: 'Cognitive', variance: -3, evaluationConfidence: 1 };
+    return { ...EMPTY_EVAL };
   }
 
   if (!abstractText.trim()) {
-    return { meanAge: 0, dailyHours: 0, domain: 'Cognitive', variance: 0, evaluationConfidence: 1 };
+    return { ...EMPTY_EVAL };
   }
 
   const completion = await deepseek.chat.completions.create({
@@ -125,7 +197,9 @@ async function evaluateStudyOutcomes(
       meanAge: Math.max(0, Math.min(18, typeof parsed.meanAge === 'number' ? parsed.meanAge : 0)),
       dailyHours: Math.max(0, Math.min(24, typeof parsed.dailyHours === 'number' ? parsed.dailyHours : 0)),
       domain: validateDomain(parsed.domain),
-      variance: Math.min(100, Math.max(-100, typeof parsed.variance === 'number' ? parsed.variance : 0)),
+      effectType: validateEffectType(parsed.effectType),
+      effectValue: typeof parsed.effectValue === 'number' ? Math.abs(parsed.effectValue) : 0,
+      effectDirection: validateEffectDirection(parsed.effectDirection),
       evaluationConfidence:
         typeof parsed.evaluationConfidence === 'number'
           ? Math.min(10, Math.max(1, Math.round(parsed.evaluationConfidence)))
@@ -133,7 +207,7 @@ async function evaluateStudyOutcomes(
     };
   } catch {
     console.warn('  WARN: Failed to parse LLM JSON - fallback');
-    return { meanAge: 0, dailyHours: 0, domain: 'Cognitive', variance: 0, evaluationConfidence: 1 };
+    return { ...EMPTY_EVAL };
   }
 }
 
@@ -173,8 +247,14 @@ async function main(): Promise<void> {
       continue;
     }
 
+    const variance = effectToVariance(evaluation);
+    const varianceLabel =
+      variance === null
+        ? 'n/a (no usable result)'
+        : `${variance > 0 ? '+' : ''}${variance.toFixed(1)}%`;
+
     console.log(
-      `  KEEP | age: ${evaluation.meanAge.toFixed(1)}y | ${evaluation.dailyHours.toFixed(1)}h/day | domain: ${evaluation.domain} | variance: ${evaluation.variance > 0 ? '+' : ''}${evaluation.variance.toFixed(1)}% | LLM conf: ${evaluation.evaluationConfidence}/10 | cite conf: ${citationsToConfidence(p.citations)}/10`,
+      `  KEEP | age: ${evaluation.meanAge.toFixed(1)}y | ${evaluation.dailyHours.toFixed(1)}h/day | domain: ${evaluation.domain} | ${evaluation.effectType} -> variance: ${varianceLabel} | LLM conf: ${evaluation.evaluationConfidence}/10 | cite: ${citationsToConfidence(p.citations)}/10`,
     );
 
     studies.push({
@@ -183,7 +263,7 @@ async function main(): Promise<void> {
       meanAge: evaluation.meanAge,
       dailyHours: evaluation.dailyHours,
       domain: evaluation.domain,
-      variance: evaluation.variance,
+      variance,
       citationScore: citationsToConfidence(p.citations),
       evaluationConfidence: evaluation.evaluationConfidence,
     });
