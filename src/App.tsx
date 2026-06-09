@@ -36,17 +36,17 @@ const DOMAIN_META: Record<HealthDomain, { label: string; icon: typeof Brain; des
 
 // AAP screen-time guidance, expressed as a recommended daily max by age. This is
 // a published clinical guideline — deliberately INDEPENDENT of the study medians,
-// which show no dose-response. It's what the sliders drive.
-type GuidelineLevel = 'within' | 'over' | 'wellOver';
+// which show no dose-response. It's what the Child Profile sliders drive.
+type RiskLevel = 'Low' | 'Moderate' | 'High' | 'Very High';
 function guidelineStatus(age: number, hours: number): {
-  level: GuidelineLevel; max: number; headline: string; detail: string;
+  level: RiskLevel; max: number; headline: string; detail: string;
 } {
   const max = age < 2 ? 0 : age < 5 ? 1 : 2;
   const ageBand = age < 2 ? 'under age 2' : age < 5 ? 'ages 2–5' : 'ages 6+';
 
   if (hours <= max) {
     return {
-      level: 'within', max,
+      level: 'Low', max,
       headline: 'Within the AAP guideline',
       detail: max === 0
         ? 'No recreational screen time is advised under age 2 (video chat aside).'
@@ -55,23 +55,25 @@ function guidelineStatus(age: number, hours: number): {
   }
   if (age < 2) {
     return {
-      level: 'wellOver', max,
+      level: hours <= 1 ? 'High' : 'Very High', max,
       headline: 'Above the AAP guideline',
-      detail: 'The AAP advises avoiding recreational screen media under age 2 (video chat aside).',
+      detail: `The AAP advises avoiding recreational screen media under age 2. ${hours} h/day is well above that.`,
     };
   }
   const over = hours - max;
   const ratio = hours / max;
+  const level: RiskLevel = ratio <= 1.5 ? 'Moderate' : ratio <= 3 ? 'High' : 'Very High';
   return {
-    level: ratio >= 2 ? 'wellOver' : 'over', max,
+    level, max,
     headline: 'Above the AAP guideline',
     detail: `${hours} h/day is ${over.toFixed(1)} h over the ~${max} h/day guideline for ${ageBand} (${ratio.toFixed(1)}× the limit).`,
   };
 }
-const GUIDELINE_COLORS: Record<GuidelineLevel, { fg: string; bg: string }> = {
-  within: { fg: '#10b981', bg: '#ecfdf5' },
-  over: { fg: '#f97316', bg: '#fff7ed' },
-  wellOver: { fg: '#ef4444', bg: '#fef2f2' },
+const RISK_COLORS: Record<RiskLevel, { fg: string; bg: string }> = {
+  'Low': { fg: '#10b981', bg: '#ecfdf5' },
+  'Moderate': { fg: '#f59e0b', bg: '#fffbeb' },
+  'High': { fg: '#f97316', bg: '#fff7ed' },
+  'Very High': { fg: '#ef4444', bg: '#fef2f2' },
 };
 
 // Short labels for the optional extracted fields. Empty string = don't show.
@@ -349,12 +351,18 @@ export default function App() {
                 </div>
               </div>
 
-              {/* AAP-guideline banner — driven by the sliders, independent of the study medians */}
-              <div style={{ ...s.guidelineBanner, background: GUIDELINE_COLORS[guideline.level].bg }}>
-                <div style={{ fontSize: 13, fontWeight: 700, color: GUIDELINE_COLORS[guideline.level].fg }}>
+              {/* AAP-guideline readout — driven by the sliders, independent of the study medians */}
+              <div style={{ ...s.guidelineBanner, background: RISK_COLORS[guideline.level].bg }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
+                  <span style={{ fontSize: 12, fontWeight: 600, color: '#64748b' }}>Screen-time exposure</span>
+                  <span style={{ fontSize: 20, fontWeight: 900, color: RISK_COLORS[guideline.level].fg }}>
+                    {guideline.level}
+                  </span>
+                </div>
+                <div style={{ fontSize: 13, fontWeight: 700, color: RISK_COLORS[guideline.level].fg, marginTop: 6 }}>
                   {guideline.headline}
                 </div>
-                <div style={{ fontSize: 12, color: '#64748b', marginTop: 3, lineHeight: 1.4 }}>
+                <div style={{ fontSize: 12, color: '#475569', marginTop: 2, lineHeight: 1.4 }}>
                   {guideline.detail}
                 </div>
                 <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 6 }}>
