@@ -35,6 +35,8 @@ interface WeightedValue {
 
 // Minimum studies before we'll report a domain estimate at all.
 const MIN_STUDIES = 3;
+// Higher bar for age-banded estimates — small age slices are noisy by nature.
+const MIN_STUDIES_AGE = 5;
 
 const round1 = (x: number) => Math.round(x * 10) / 10;
 
@@ -109,22 +111,53 @@ function summarize(values: WeightedValue[], scope: PoolScope): PooledResult {
 }
 
 /**
- * Pool all studies in a domain into one quality-weighted estimate.
+ * Pool all studies in a domain into one quality-weighted estimate, optionally
+ * filtered to an age band and/or a sliding screen-time dose window.
  *
- * Note: this deliberately does NOT window by screen-time dose. The corpus shows
- * no dose-response (effect vs. reported dose correlates at ~0), and dose is
- * missing for ~half of studies — so windowing by dose produced misleading,
- * non-monotonic numbers. The honest estimate is the domain-wide median.
+ * - `age` (±3 years): narrows to studies of children that age.
+ * - `screenTime` (adaptive window): narrows to studies whose reported dailyHours
+ *   falls within ±2h of the slider value. If that yields < MIN_STUDIES, the
+ *   window widens to ±3h, then ±4h. If still insufficient, returns 'insufficient'.
+ *   Studies with no reported dailyHours (dailyHours === 0) are excluded from
+ *   the dose window so the pool doesn't silently fall back to domain-wide.
  */
-export function pooledImpact(studies: Study[], domain: HealthDomain): PooledResult {
+export function pooledImpact(
+  studies: Study[],
+  domain: HealthDomain,
+  age?: number,
+  screenTime?: number,
+): PooledResult {
   const pool = studies
     .filter((s) => s.domain === domain)
     .map((s) => ({ s, v: studyImpact(s) }))
     .filter((x): x is { s: Study; v: number } => x.v !== null)
-    .map((x) => ({ v: x.v, w: studyWeight(x.s) }));
+    .filter((x) => {
+      if (age === undefined) return true;
+      return x.s.meanAge > 0 && Math.abs(x.s.meanAge - age) <= 3;
+    })
+    .filter((x) => {
+      if (screenTime === undefined) return true;
+      return x.s.dailyHours > 0; // exclude unknown-dose studies
+    });
 
-  if (pool.length < MIN_STUDIES) {
-    return { median: 0, p25: 0, p75: 0, n: pool.length, scope: 'insufficient' };
+  // Adaptive dose window: try ±2h, then ±3h, then ±4h
+  let dosePool = pool;
+  if (screenTime !== undefined) {
+    for (const windowH of [2, 3, 4]) {
+      dosePool = pool.filter(
+        (x) => Math.abs(x.s.dailyHours - screenTime) <= windowH,
+      );
+      if (dosePool.length >= MIN_STUDIES) break;
+    }
   }
-  return summarize(pool, 'ok');
+
+  const weighted = dosePool.map((x) => ({ v: x.v, w: studyWeight(x.s) }));
+  const hasAgeFilter = age !== undefined;
+  const hasDoseFilter = screenTime !== undefined;
+  const threshold = hasAgeFilter || hasDoseFilter ? MIN_STUDIES_AGE : MIN_STUDIES;
+
+  if (weighted.length < threshold) {
+    return { median: 0, p25: 0, p75: 0, n: weighted.length, scope: 'insufficient' };
+  }
+  return summarize(weighted, 'ok');
 }

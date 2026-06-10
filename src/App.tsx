@@ -9,8 +9,23 @@ import type { Study, HealthDomain } from './types/research.ts';
 import { studyImpact } from './lib/effectSize.ts';
 import { pooledImpact } from './lib/aggregate.ts';
 import realStudiesData from './data/realStudies.json';
+import doseResponseData from './data/doseResponseStudies.json';
 
 const allStudies = realStudiesData as Study[];
+
+interface PerHourStudy {
+  id: string;
+  title: string;
+  meanAge: number;
+  domain: HealthDomain;
+  sampleSize: number;
+  perHourEffect: number;
+  perHourEffectType: 'none' | 'oddsRatio' | 'percent' | 'beta' | 'unitChange';
+  perHourEffectUnit: string;
+}
+const allPerHourStudies = (doseResponseData as any[]).filter(
+  (s: any) => s.perHourEffect !== null && s.perHourEffect !== undefined,
+) as PerHourStudy[];
 
 const DOMAINS: HealthDomain[] = ['Cognitive', 'Behavioral', 'Sleep', 'Physical'];
 const DOMAIN_COLORS: Record<string, string> = {
@@ -75,6 +90,28 @@ const RISK_COLORS: Record<RiskLevel, { fg: string; bg: string }> = {
   'High': { fg: '#f97316', bg: '#fff7ed' },
   'Very High': { fg: '#ef4444', bg: '#fef2f2' },
 };
+
+// Format a per-hour effect for display. Keeps native units — no fake conversion.
+function formatPerHour(
+  val: number,
+  type: 'none' | 'oddsRatio' | 'percent' | 'beta' | 'unitChange',
+  unit: string,
+): string {
+  const sign = val < 0 ? '' : '+';
+  const num = val.toFixed(type === 'oddsRatio' ? 2 : type === 'beta' ? 2 : 1);
+  switch (type) {
+    case 'oddsRatio':
+      return `${sign}${num}× odds`;
+    case 'percent':
+      return `${sign}${num}%`;
+    case 'beta':
+      return `${sign}${num} β`;
+    case 'unitChange':
+      return `${sign}${num} ${unit || 'points'}`;
+    default:
+      return `${sign}${num}`;
+  }
+}
 
 // Short labels for the optional extracted fields. Empty string = don't show.
 const DESIGN_LABEL: Record<string, string> = {
@@ -180,12 +217,12 @@ export default function App() {
   }, [contentFilter, sigFilter]);
 
   // Each domain's impact is the quality-weighted median effect across all studies
-  // in view (the corpus has no dose-response, so we don't window by screen time).
+  // in view — optionally filtered by age band and screen-time dose window.
   // `spread` is the half-IQR, surfaced as an error bar so uncertainty is visible.
   const impactData = useMemo(
     () =>
       DOMAINS.map((domain) => {
-        const pooled = pooledImpact(analysisStudies, domain);
+        const pooled = pooledImpact(analysisStudies, domain, age, screenTime);
         const meta = DOMAIN_META[domain];
         const insufficient = pooled.scope === 'insufficient';
         return {
@@ -198,10 +235,46 @@ export default function App() {
           spread: insufficient ? 0 : Math.round(((pooled.p75 - pooled.p25) / 2) * 10) / 10,
         };
       }),
-    [analysisStudies],
+    [analysisStudies, age, screenTime],
   );
 
   const guideline = guidelineStatus(age, screenTime);
+
+  // Per-hour dose-response: filtered by age band, grouped by domain.
+  // Shows the median per-additional-hour effect from studies that report one.
+  const perHourBreakdown = useMemo(() => {
+    const band = allPerHourStudies.filter(
+      (s) => s.meanAge > 0 && Math.abs(s.meanAge - age) <= 3,
+    );
+    const byDomain = new Map<HealthDomain, PerHourStudy[]>();
+    for (const s of band) {
+      const list = byDomain.get(s.domain) || [];
+      list.push(s);
+      byDomain.set(s.domain, list);
+    }
+    return DOMAINS.map((domain) => {
+      const studies = byDomain.get(domain) || [];
+      if (studies.length === 0) return { domain, n: 0, label: null };
+      // Weighted median per-hour effect (sample-size weighted)
+      const weighted = studies
+        .map((s) => ({ v: s.perHourEffect, w: Math.sqrt(Math.max(1, s.sampleSize || 0)), unit: s.perHourEffectUnit, type: s.perHourEffectType }))
+        .sort((a, b) => a.v - b.v);
+      const totalW = weighted.reduce((s, x) => s + x.w, 0);
+      let cum = 0;
+      let medianVal = weighted[0].v;
+      let medianUnit = weighted[0].unit;
+      let medianType = weighted[0].type;
+      for (const x of weighted) {
+        cum += x.w;
+        if (cum >= totalW / 2) { medianVal = x.v; medianUnit = x.unit; medianType = x.type; break; }
+      }
+      return {
+        domain,
+        n: studies.length,
+        label: formatPerHour(medianVal, medianType, medianUnit),
+      };
+    });
+  }, [age]);
 
   // Auto-scale the bar-chart Y-axis to the data (medians are small, ~-3..-18%),
   // with a minimum span so tiny values aren't over-zoomed — otherwise everything
@@ -222,17 +295,18 @@ export default function App() {
     const designCounts: Partial<Record<string, number>> = {};
     let yearMin = Infinity;
     let yearMax = -Infinity;
-    let usable = 0;
+    let ageBandUsable = 0;
+    let doseUsable = 0;
     for (const st of analysisStudies) {
-      // Only count studies that actually inform the analysis (a usable effect),
-      // so the design mix and the "usable" total stay consistent.
       if (studyImpact(st) === null) continue;
-      usable++;
+      if (st.meanAge <= 0 || Math.abs(st.meanAge - age) > 3) continue;
+      ageBandUsable++;
       if (st.studyDesign) designCounts[st.studyDesign] = (designCounts[st.studyDesign] ?? 0) + 1;
       if (st.publicationYear) {
         yearMin = Math.min(yearMin, st.publicationYear);
         yearMax = Math.max(yearMax, st.publicationYear);
       }
+      if (st.dailyHours > 0) doseUsable++;
     }
     const order = ['rct', 'cohort', 'caseControl', 'crossSectional', 'review', 'other'];
     const designs = order
@@ -240,13 +314,14 @@ export default function App() {
       .map((d) => ({ label: DESIGN_LABEL[d] || d, count: designCounts[d] as number }));
     return {
       total: allStudies.length,
-      usable,
+      usable: ageBandUsable,
+      doseUsable,
       designs,
       hasYears: Number.isFinite(yearMin),
       yearMin,
       yearMax,
     };
-  }, [analysisStudies]);
+  }, [analysisStudies, age, screenTime]);
 
   const filteredStudies = useMemo(() => {
     let result = analysisStudies;
@@ -288,7 +363,7 @@ export default function App() {
             <div>
               <h1 style={s.title}>Pediatric Lifestyle Calculator</h1>
               <p style={s.subtitle}>
-                Median measured effect across {allStudies.length.toLocaleString()} studies, pooled by health domain and weighted by study quality. Use the Evidence Filter to narrow the studies in view.
+                Median measured effect across {allStudies.length.toLocaleString()} studies, pooled by health domain and weighted by study quality. Both sliders narrow the evidence to matching studies.
               </p>
             </div>
             <button
@@ -314,7 +389,7 @@ export default function App() {
                 <UserCircle size={20} color="#3b82f6" />
                 Child Profile
               </h2>
-              <p style={s.cardHint}>Sets the screen-time exposure below ↓</p>
+              <p style={s.cardHint}>Age and screen time both narrow the studies shown →</p>
 
               {/* Age */}
               <div style={s.sliderGroup}>
@@ -370,6 +445,30 @@ export default function App() {
                   Based on AAP guidance — separate from the study medians on the right.
                 </div>
               </div>
+
+              {/* Per-hour dose-response — driven by the 52 studies with per-unit slopes */}
+              {perHourBreakdown.some((d) => d.n > 0) && (
+                <div style={{ ...s.guidelineBanner, background: '#f8fafc' }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: '#475569', marginBottom: 6 }}>
+                    Per additional hour of screen time (age ~{age}):
+                  </div>
+                  {perHourBreakdown.map((d) => {
+                    const color = DOMAIN_COLORS[d.domain];
+                    return (
+                      <div key={d.domain} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, padding: '2px 0' }}>
+                        <span style={{ color, fontWeight: 600 }}>{d.domain}</span>
+                        <span style={{ color: '#475569' }}>
+                          {d.label ? `${d.label}` : '—'}
+                          <span style={{ color: '#94a3b8', fontSize: 10, marginLeft: 4 }}>({d.n} study{d.n !== 1 ? 's' : ''})</span>
+                        </span>
+                      </div>
+                    );
+                  })}
+                  <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 6 }}>
+                    Weighted median of dose-response studies matching the selected age (±3yr).
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Global evidence filters — narrow the whole analysis */}
@@ -401,7 +500,7 @@ export default function App() {
                   </select>
                 </label>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, color: '#94a3b8' }}>
-                  <span>{evidenceBase.usable.toLocaleString()} studies in view</span>
+                  <span>{evidenceBase.usable.toLocaleString()} studies in view{evidenceBase.doseUsable > 0 && evidenceBase.doseUsable < evidenceBase.usable ? ` (${evidenceBase.doseUsable.toLocaleString()} with dose data)` : ''}</span>
                   {(contentFilter !== 'All' || sigFilter !== 'All') && (
                     <button
                       onClick={() => { setContentFilter('All'); setSigFilter('All'); }}
@@ -436,6 +535,7 @@ export default function App() {
                 const color = insufficient ? '#94a3b8' : severityColor(pooled.median);
                 const isSevere = !insufficient && pooled.median <= SEVERE_THRESHOLD;
                 const isModerate = !insufficient && pooled.median <= MODERATE_THRESHOLD && pooled.median > SEVERE_THRESHOLD;
+                const perHour = perHourBreakdown.find((p) => p.domain === data.domain);
                 return (
                   <div key={data.domain} style={s.impactCard}>
                     <div style={{
@@ -455,6 +555,11 @@ export default function App() {
                         ? 'Limited data'
                         : `IQR ${pooled.p25.toFixed(0)} to ${pooled.p75.toFixed(0)} · n=${pooled.n}`}
                     </p>
+                    {perHour && perHour.label && (
+                      <p style={{ ...s.impactStat, color: DOMAIN_COLORS[data.domain], fontWeight: 700, marginTop: 4, borderTop: '1px solid #f1f5f9', paddingTop: 4 }}>
+                        {perHour.label} /hr ({perHour.n})
+                      </p>
+                    )}
                   </div>
                 );
               })}
@@ -463,7 +568,12 @@ export default function App() {
             {/* Evidence-base transparency strip */}
             <div style={s.evidenceStrip}>
               <span style={{ fontWeight: 700, color: '#475569' }}>Evidence base:</span>{' '}
-              {evidenceBase.usable.toLocaleString()} studies with a usable effect
+              {evidenceBase.usable.toLocaleString()} studies in age band
+              {evidenceBase.doseUsable > 0 && evidenceBase.doseUsable < evidenceBase.usable && (
+                <span style={{ color: '#94a3b8' }}>
+                  {' · '}{evidenceBase.doseUsable.toLocaleString()} with screen-time data
+                </span>
+              )}
               {evidenceBase.hasYears ? ` · ${evidenceBase.yearMin}–${evidenceBase.yearMax}` : ''}
               {evidenceBase.designs.length > 0 && (
                 <span>
@@ -483,7 +593,7 @@ export default function App() {
             <div style={{ ...s.chartCard, height: 360 }}>
               <h2 style={s.cardTitle}>Domain Impact Breakdown</h2>
               <p style={{ fontSize: 12, color: '#94a3b8', margin: '-12px 0 8px 0' }}>
-                Pooled median effect per domain across the studies in view. Whiskers show the interquartile spread across studies.
+                Pooled median effect per domain among studies of the selected age, in view. Whiskers show the interquartile spread across studies.
               </p>
               <div style={{ width: '100%', height: 260 }}>
                 <ResponsiveContainer>
