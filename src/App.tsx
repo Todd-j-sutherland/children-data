@@ -222,7 +222,7 @@ export default function App() {
   const impactData = useMemo(
     () =>
       DOMAINS.map((domain) => {
-        const pooled = pooledImpact(analysisStudies, domain, age, screenTime);
+        const pooled = pooledImpact(analysisStudies, domain, age);
         const meta = DOMAIN_META[domain];
         const insufficient = pooled.scope === 'insufficient';
         return {
@@ -235,7 +235,7 @@ export default function App() {
           spread: insufficient ? 0 : Math.round(((pooled.p75 - pooled.p25) / 2) * 10) / 10,
         };
       }),
-    [analysisStudies, age, screenTime],
+    [analysisStudies, age],
   );
 
   const guideline = guidelineStatus(age, screenTime);
