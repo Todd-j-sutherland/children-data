@@ -10,6 +10,24 @@ export type Significance = 'significant' | 'notSignificant' | 'unclear';
 /** Primary kind of screen media examined. */
 export type ContentType = 'tv' | 'tablet' | 'mobile' | 'computer' | 'gaming' | 'educational' | 'mixed' | 'unspecified';
 
+/** A single quantitative finding extracted from a study's full text */
+export interface Finding {
+  domain: HealthDomain;
+  effectType: EffectType;
+  effectValue: number;
+  effectDirection: EffectDirection;
+  variance: number | null;
+  ciLow: number | null;
+  ciHigh: number | null;
+  sampleSize: number;
+  ageMin: number;
+  ageMax: number;
+  contentType: ContentType;
+  significance: Significance;
+  /** Short phrase describing the outcome (e.g. "BMI z-score", "vocabulary") */
+  outcome: string;
+}
+
 /** A single academic study with LLM-extracted domain-specific metrics */
 export interface Study {
   /** Unique OpenAlex identifier */
@@ -61,4 +79,8 @@ export interface Study {
   citationScore: number;
   /** LLM's own confidence (1-10) in the extraction quality */
   evaluationConfidence: number;
+  /** Source of the full text used for extraction (Phase 2). absent = not yet enriched. */
+  fullTextSource?: 'europepmc' | 'core' | 'pubmed' | 'oa-pdf' | 'abstract';
+  /** All distinct quantitative findings extracted from full text (Phase 2). absent = not yet enriched. */
+  findings?: Finding[];
 }

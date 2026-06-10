@@ -7,6 +7,9 @@ import {
   citationsToConfidence,
   hasQuantitativeData,
   createDeepseekClient,
+  withRetry,
+  mapPool,
+  shortId,
 } from './lib/pipeline.ts';
 import {
   effectToImpact,
@@ -285,48 +288,6 @@ async function evaluateStudyOutcomes(
     console.warn('  WARN: Failed to parse LLM JSON - fallback');
     return { ...EMPTY_EVAL };
   }
-}
-
-// Concurrency + resilience
-
-/** Retry an async op with exponential backoff (for transient 429/5xx/network errors). */
-async function withRetry<T>(fn: () => Promise<T>, tries = 4): Promise<T> {
-  let lastErr: unknown;
-  for (let attempt = 0; attempt < tries; attempt++) {
-    try {
-      return await fn();
-    } catch (err) {
-      lastErr = err;
-      if (attempt < tries - 1) await sleep(500 * 2 ** attempt);
-    }
-  }
-  throw lastErr;
-}
-
-/** Run `fn` over `items` with at most `limit` in flight; preserves input order. */
-async function mapPool<T, R>(
-  items: T[],
-  limit: number,
-  fn: (item: T, index: number) => Promise<R>,
-): Promise<R[]> {
-  const results = new Array<R>(items.length);
-  let cursor = 0;
-  async function worker(): Promise<void> {
-    while (true) {
-      const i = cursor++;
-      if (i >= items.length) return;
-      results[i] = await fn(items[i], i);
-    }
-  }
-  await Promise.all(
-    Array.from({ length: Math.min(limit, items.length) }, () => worker()),
-  );
-  return results;
-}
-
-/** Short OpenAlex id (W…) from a full URL id. */
-function shortId(id: string): string {
-  return id.split('/').pop() ?? id;
 }
 
 /** Enrich studies in place with publication_year from OpenAlex (public, no key). */

@@ -1,0 +1,327 @@
+[
+  {
+    "id": "https://openalex.org/W1985969352",
+    "title": "Influence of Physical Activity and Screen Time on the Retinal Microvasculature in Young Children",
+    "year": 2011,
+    "citations": 72,
+    "domain": "Physical",
+    "meanAge": null,
+    "perHourEffects": [
+      {
+        "type": "unitChange",
+        "value": null
+      }
+    ],
+    "abstractSnippet": "OBJECTIVE: It is not clear whether physical activity and sedentary behavior affect retinal microvascular caliber. We investigated associations among physical activity (outdoor and indoor sporting activities), sedentary behaviors (including screen time, television [TV] viewing, and computer and video"
+  },
+  {
+    "id": "https://openalex.org/W4417428428",
+    "title": "The association of screen time and the risk of sleep outcomes: a systematic review and meta-analysis",
+    "year": 2025,
+    "citations": 6,
+    "domain": "Sleep",
+    "meanAge": null,
+    "perHourEffects": [
+      {
+        "type": "beta",
+        "value": 0.41
+      }
+    ],
+    "abstractSnippet": "Introduction Screen time has become increasingly prevalent in modern life and may influence various health outcomes, including sleep patterns. Previous meta-analyses examining the relationship between screen time and sleep have been limited by incomplete population coverage and insufficient consider"
+  },
+  {
+    "id": "https://openalex.org/W4414516977",
+    "title": "Predictors of Problematic Internet Use Among Romanian High School Students",
+    "year": 2025,
+    "citations": 2,
+    "domain": "Cognitive",
+    "meanAge": null,
+    "perHourEffects": [
+      {
+        "type": "beta",
+        "value": 4.97
+      },
+      {
+        "type": "beta",
+        "value": 5.36
+      },
+      {
+        "type": "beta",
+        "value": 1.67
+      },
+      {
+        "type": "beta",
+        "value": 4.13
+      },
+      {
+        "type": "beta",
+        "value": 5.71
+      }
+    ],
+    "abstractSnippet": "Background: Problematic internet use among adolescents is linked to poorer mental health, academic performance, and social functioning, yet evidence from Eastern Europe remains limited. Methods: We conducted a school-based cross-sectional study at a Romanian high school (Arad County) including 308 s"
+  },
+  {
+    "id": "https://openalex.org/W7123337536",
+    "title": "Quantifying the Impact: A Regression Analysis of Digital Media Consumption versus Study Habits on Student Academic Performance",
+    "year": 2025,
+    "citations": 1,
+    "domain": "Cognitive",
+    "meanAge": null,
+    "perHourEffects": [
+      {
+        "type": "unitChange",
+        "value": null
+      }
+    ],
+    "abstractSnippet": "In an era of increasing digital integration in students' lives, understanding the interplay between traditional study habits and modern media consumption is critical for educational success. This study investigates the impact of study hours, social media usage, and Netflix consumption on the academi"
+  },
+  {
+    "id": "https://openalex.org/W4415582039",
+    "title": "Assessing the relationship between smartphone use and sleep in Swiss adolescents: A cohort study",
+    "year": 2025,
+    "citations": 0,
+    "domain": "Sleep",
+    "meanAge": 13,
+    "perHourEffects": [
+      {
+        "type": "unitChange",
+        "value": null
+      }
+    ],
+    "abstractSnippet": "Abstract Smartphone use is ubiquitous in adolescents’ daily lives and has been linked to poorer mental well-being, though the underlying mechanisms remain unclear. Sleep may serve as a mediator, as sleep deprivation and poor sleep quality are known to affect mental well-being. This study investigate"
+  },
+  {
+    "id": "https://openalex.org/W4288036649",
+    "title": "Contemporary screen time modalities and disruptive behavior disorders in children: a prospective cohort study",
+    "year": 2022,
+    "citations": 38,
+    "domain": "Cognitive",
+    "meanAge": null,
+    "perHourEffects": [
+      {
+        "type": "percent",
+        "value": null
+      },
+      {
+        "type": "percent",
+        "value": null
+      },
+      {
+        "type": "unitChange",
+        "value": null
+      },
+      {
+        "type": "unitChange",
+        "value": null
+      }
+    ],
+    "abstractSnippet": "BACKGROUND: Cross-sectional studies have demonstrated associations between screen time and disruptive behavior disorders (conduct disorder and oppositional defiant disorder); however, prospective associations remain unknown. This study's objective was to determine the prospective associations of con"
+  },
+  {
+    "id": "https://openalex.org/W3135110084",
+    "title": "Contemporary screen time modalities among children 9–10 years old and binge‐eating disorder at one‐year follow‐up: A prospective cohort study",
+    "year": 2021,
+    "citations": 68,
+    "domain": "Physical",
+    "meanAge": null,
+    "perHourEffects": [
+      {
+        "type": "unitChange",
+        "value": null
+      }
+    ],
+    "abstractSnippet": "OBJECTIVE: To determine the prospective associations between contemporary screen time modalities in a nationally representative cohort of 9-10-year-old children and binge-eating disorder at one-year follow-up. METHOD: We analyzed prospective cohort data from the Adolescent Brain Cognitive Developmen"
+  },
+  {
+    "id": "https://openalex.org/W2044364969",
+    "title": "Adiposity and Different Types of Screen Time",
+    "year": 2013,
+    "citations": 121,
+    "domain": "Physical",
+    "meanAge": 12.5,
+    "perHourEffects": [
+      {
+        "type": "unitChange",
+        "value": null
+      },
+      {
+        "type": "unitChange",
+        "value": null
+      }
+    ],
+    "abstractSnippet": "OBJECTIVE: Few prospective studies have examined separate forms of screen time in relation to adiposity. Our objective was to assess independent relations of television, electronic games (video/computer), and digital versatile disc (DVD)/videos and total screen time with change in adolescent BMI. ME"
+  },
+  {
+    "id": "https://openalex.org/W4321019777",
+    "title": "Screen time and suicidal behaviors among U.S. children 9–11 years old: A prospective cohort study",
+    "year": 2023,
+    "citations": 37,
+    "domain": "Cognitive",
+    "meanAge": null,
+    "perHourEffects": [
+      {
+        "type": "unitChange",
+        "value": null
+      }
+    ],
+    "abstractSnippet": "Suicide is a leading cause of death among adolescents. Emerging literature has described relationships between excessive screen time and suicidal behaviors, though findings have been mixed. The objective of this study is to determine the prospective associations between screen time and suicidal beha"
+  },
+  {
+    "id": "https://openalex.org/W3007877820",
+    "title": "Effects of screen time and playing outside on anthropometric measures in preschool aged children",
+    "year": 2020,
+    "citations": 34,
+    "domain": "Physical",
+    "meanAge": 6,
+    "perHourEffects": [
+      {
+        "type": "percent",
+        "value": null
+      }
+    ],
+    "abstractSnippet": "OBJECTIVE: In view of the current obesity epidemic, studies focusing on the interplay of playing outside (PO), screen time (ST) and anthropometric measures in preschool age are necessary to guide evidence-based public health planning. We therefore investigated the relationship between average time s"
+  },
+  {
+    "id": "https://openalex.org/W3176537695",
+    "title": "Contemporary screen time usage among children 9–10‐years‐old is associated with higher body mass index percentile at 1‐year follow‐up: A prospective cohort study",
+    "year": 2021,
+    "citations": 39,
+    "domain": "Physical",
+    "meanAge": 9.5,
+    "perHourEffects": [
+      {
+        "type": "unitChange",
+        "value": null
+      }
+    ],
+    "abstractSnippet": "OBJECTIVE: There is a paucity of prospective research exploring the relationship among contemporary screen time modalities (e.g., video streaming, video chatting, texting and social networking) and body mass index (BMI) percentile. The objective of this study was to determine the prospective associa"
+  },
+  {
+    "id": "https://openalex.org/W1969669827",
+    "title": "Sleep quality is negatively related to video gaming volume in adults",
+    "year": 2014,
+    "citations": 75,
+    "domain": "Sleep",
+    "meanAge": 56,
+    "perHourEffects": [
+      {
+        "type": "beta",
+        "value": 0.145
+      },
+      {
+        "type": "beta",
+        "value": 0.109
+      },
+      {
+        "type": "beta",
+        "value": 0.12
+      },
+      {
+        "type": "beta",
+        "value": 0.1
+      },
+      {
+        "type": "beta",
+        "value": 0.168
+      }
+    ],
+    "abstractSnippet": "Most literature on the relationship between video gaming and sleep disturbances has looked at children and adolescents. There is little research on such a relationship in adult samples. The aim of the current study was to investigate the association of video game volume with sleep quality in adults "
+  },
+  {
+    "id": "https://openalex.org/W4413004971",
+    "title": "Screen Time Is Associated With Cardiometabolic and Cardiovascular Disease Risk in Childhood and Adolescence",
+    "year": 2025,
+    "citations": 9,
+    "domain": "Sleep",
+    "meanAge": null,
+    "perHourEffects": [
+      {
+        "type": "beta",
+        "value": 0.08
+      },
+      {
+        "type": "beta",
+        "value": 0.13
+      },
+      {
+        "type": "beta",
+        "value": 0.07
+      },
+      {
+        "type": "beta",
+        "value": 0.14
+      }
+    ],
+    "abstractSnippet": "Background Screen time in children and adolescents may be linked to cardiometabolic and cardiovascular risk. Methods We analyzed data from &gt;1000 participants in the COPSAC2010 and COPSAC2000 (Copenhagen Prospective Studies on Asthma in Childhood) mother–child 2000 and 2010 cohorts. Discretionary "
+  },
+  {
+    "id": "https://openalex.org/W4415052387",
+    "title": "Screen Time and Standardized Academic Achievement Tests in Elementary School",
+    "year": 2025,
+    "citations": 4,
+    "domain": "Cognitive",
+    "meanAge": null,
+    "perHourEffects": [
+      {
+        "type": "percent",
+        "value": null
+      },
+      {
+        "type": "unitChange",
+        "value": null
+      }
+    ],
+    "abstractSnippet": "Importance: Few studies have investigated the longitudinal associations between different types of screen time in young children and academic achievement in elementary school. Objective: To examine whether there is an association between screen time in young children and standardized academic achiev"
+  },
+  {
+    "id": "https://openalex.org/W4415980732",
+    "title": "Screen time and pubertal development: a systematic review and meta-analysis",
+    "year": 2025,
+    "citations": 3,
+    "domain": "Cognitive",
+    "meanAge": 10.5,
+    "perHourEffects": [
+      {
+        "type": "oddsRatio",
+        "value": 1.35,
+        "ciLow": null,
+        "ciHigh": null
+      }
+    ],
+    "abstractSnippet": "BACKGROUND: Several mechanisms have been proposed to explain how screen time may affect pubertal development. AIM: To quantify the association between screen time exposure and timing of pubertal onset in children. SUBJECTS AND METHODS: We conducted a systematic review and random-effects meta-analysi"
+  },
+  {
+    "id": "https://openalex.org/W4361000234",
+    "title": "Prevalence of Disordered Eating and Its Associated Factors From a Socioecological Approach Among a Sample of Spanish Adolescents: The EHDLA Study",
+    "year": 2023,
+    "citations": 16,
+    "domain": null,
+    "meanAge": null,
+    "perHourEffects": [
+      {
+        "type": "oddsRatio",
+        "value": 0.81,
+        "ciLow": null,
+        "ciHigh": null
+      }
+    ],
+    "abstractSnippet": "Objectives: The aim of this study was twofold: a) to establish the prevalence of adolescents with disordered eating and b) to determine the factors associated with this prevalence in a sample of Spanish adolescents from the Valle de Ricote (Region of Murcia, Spain). Methods: This cross-sectional stu"
+  },
+  {
+    "id": "https://openalex.org/W4389782653",
+    "title": "Early Lifestyle Determinants of Adiposity Trajectories from Childhood into Late Adolescence",
+    "year": 2023,
+    "citations": 3,
+    "domain": "Physical",
+    "meanAge": null,
+    "perHourEffects": [
+      {
+        "type": "oddsRatio",
+        "value": 1.23,
+        "ciLow": null,
+        "ciHigh": null
+      }
+    ],
+    "abstractSnippet": "Objective: The aim of this study was to examine associations of childhood physical activity, sedentary behavior, and dietary intake with adiposity trajectories from childhood to adolescence. Methods: Quebec Adipose and Lifestyle Investigation in Youth (QUALITY) cohort (n = 630) data from 3 time poin"
+  }
+]

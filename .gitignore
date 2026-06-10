@@ -12,6 +12,19 @@ dist
 dist-ssr
 *.local
 
+# Secrets / local env (loaded by scripts via dotenv)
+.env
+.env.*
+!.env.example
+
+# Full-text cache + extraction intermediates (regenerable / large)
+data/
+src/data/realStudies.backup.json
+src/data/realStudies.enriched.json
+study-dump-dose-response.md
+study-dump-dose-response-raw.json
+study-dump-per-hour.md
+
 # Stray editor "copy" duplicates of data files
 *copy*.json
 * copy*
