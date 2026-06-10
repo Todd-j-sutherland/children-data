@@ -8,6 +8,10 @@ import { Brain, Activity, Moon, Heart, Info, UserCircle, BookOpen, X, Search } f
 import type { Study, HealthDomain } from './types/research.ts';
 import { studyImpact } from './lib/effectSize.ts';
 import { pooledImpact } from './lib/aggregate.ts';
+import {
+  domainGrid, nativeUnitNote, gridStudyCount,
+  AGE_BANDS, HOUR_BINS, ageBandLabel, hourBinLabel,
+} from './lib/doseGrid.ts';
 import realStudiesData from './data/realStudies.json';
 import doseResponseData from './data/doseResponseStudies.json';
 
@@ -193,6 +197,102 @@ const DoseResponseChart = memo(function DoseResponseChart({
           </ScatterChart>
         </ResponsiveContainer>
       </div>
+    </div>
+  );
+});
+
+// Age × hours dose grid. Built ONLY from the per-hour-slope studies — every cell
+// is a linear (slope × hours) extrapolation, and most cells are empty because the
+// dose×age evidence is sparse. The empty cells are the point: they show the gap.
+const DoseAgeGrid = memo(function DoseAgeGrid({
+  studies, age, screenTime,
+}: {
+  studies: PerHourStudy[]; age: number; screenTime: number;
+}) {
+  const [domain, setDomain] = useState<HealthDomain>('Behavioral');
+  const grid = useMemo(() => domainGrid(studies, domain), [studies, domain]);
+  const totalN = useMemo(() => gridStudyCount(studies), [studies]);
+  const activeAgeRow = AGE_BANDS.findIndex(([lo, hi]) => age >= lo && age < hi);
+  const activeHourCol = HOUR_BINS.findIndex(([lo, hi]) => screenTime >= lo && screenTime < hi);
+
+  return (
+    <div style={s.chartCard}>
+      <h2 style={s.cardTitle}>Dose × Age Detail</h2>
+      <p style={{ fontSize: 12, color: '#94a3b8', margin: '-12px 0 10px 0' }}>
+        Estimated effect per age band and daily-hours bin, from the {totalN} studies that report a
+        per-additional-hour effect. Cells are a <strong>linear extrapolation</strong> (per-hour slope ×
+        hours), not measured hour-by-hour data — and most are blank because the evidence is thin.
+      </p>
+
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
+        {DOMAINS.map((d) => (
+          <button
+            key={d}
+            onClick={() => setDomain(d)}
+            style={{
+              ...s.filterBtn,
+              background: domain === d ? DOMAIN_COLORS[d] : '#f1f5f9',
+              color: domain === d ? '#fff' : '#64748b',
+            }}
+          >
+            {d}
+          </button>
+        ))}
+      </div>
+
+      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+        <thead>
+          <tr>
+            <th style={{ ...s.gridHeadCell, textAlign: 'left' }}>Age \ hrs</th>
+            {HOUR_BINS.map((h, ci) => (
+              <th key={ci} style={{ ...s.gridHeadCell, background: ci === activeHourCol ? '#eef2ff' : undefined }}>
+                {hourBinLabel(h)}
+              </th>
+            ))}
+            <th style={{ ...s.gridHeadCell, textAlign: 'left', color: '#94a3b8' }}>other measures</th>
+          </tr>
+        </thead>
+        <tbody>
+          {grid.map((row, ri) => {
+            const note = nativeUnitNote(studies, domain, AGE_BANDS[ri]);
+            const rowActive = ri === activeAgeRow;
+            return (
+              <tr key={ri} style={{ background: rowActive ? '#f8fafc' : undefined }}>
+                <td style={{ ...s.gridCell, textAlign: 'left', fontWeight: 700, color: '#475569' }}>
+                  {ageBandLabel(AGE_BANDS[ri])}
+                </td>
+                {row.map((cell, ci) => {
+                  const active = rowActive && ci === activeHourCol;
+                  return (
+                    <td key={ci} style={{
+                      ...s.gridCell,
+                      outline: active ? '2px solid #4f46e5' : undefined,
+                      background: cell.value === null ? '#fafafa' : undefined,
+                    }}>
+                      {cell.value === null ? (
+                        <span style={{ color: '#cbd5e1' }}>—</span>
+                      ) : (
+                        <span style={{ color: severityColor(cell.value), fontWeight: 700 }}>
+                          {cell.value > 0 ? '+' : ''}{cell.value}%
+                          <span style={{ color: '#94a3b8', fontWeight: 400, fontSize: 10 }}> △{cell.n}</span>
+                        </span>
+                      )}
+                    </td>
+                  );
+                })}
+                <td style={{ ...s.gridCell, textAlign: 'left', color: '#94a3b8', fontSize: 11 }}>
+                  {note || ''}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <p style={{ fontSize: 10, color: '#94a3b8', margin: '10px 0 0 0' }}>
+        △n = number of studies behind the per-hour slope (≥2 required; cells often hinge on one large study).
+        "other measures" lists effects in non-% units (β, BMI points, minutes) that can't be merged into the grid.
+        Highlighted cell = your selected age &amp; screen time.
+      </p>
     </div>
   );
 });
@@ -637,6 +737,9 @@ export default function App() {
             {/* Chart 2: data-driven dose-response matrix */}
             <DoseResponseChart data={scatterData} />
 
+            {/* Age × hours dose grid (per-hour-slope extrapolation; sparse on purpose) */}
+            <DoseAgeGrid studies={allPerHourStudies} age={age} screenTime={screenTime} />
+
           </div>
         </div>
 
@@ -769,6 +872,8 @@ const s: Record<string, React.CSSProperties> = {
     borderRadius: 10, padding: '12px 14px', marginTop: 4,
   },
   chartCard: { background: '#fff', padding: 24, borderRadius: 16, border: '1px solid #e2e8f0' },
+  gridHeadCell: { padding: '6px 8px', textAlign: 'center', fontSize: 11, fontWeight: 600, color: '#64748b', borderBottom: '1px solid #e2e8f0' },
+  gridCell: { padding: '8px', textAlign: 'center', borderBottom: '1px solid #f1f5f9' },
   scatterTooltip: { background: '#fff', padding: '10px 14px', borderRadius: 8, border: '1px solid #e2e8f0', boxShadow: '0 4px 12px rgba(0,0,0,0.08)' },
   toggleBtn: {
     display: 'flex', alignItems: 'center', gap: 8,
