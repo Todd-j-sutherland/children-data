@@ -11,8 +11,8 @@
  * mega-study can't completely swamp the rest.
  */
 
-import type { Study, HealthDomain, StudyDesign } from '../types/research.ts';
-import { studyImpact } from './effectSize.ts';
+import type { Study, Finding, HealthDomain, StudyDesign } from '../types/research.ts';
+import { studyImpact, effectToImpact } from './effectSize.ts';
 
 export type PoolScope = 'ok' | 'insufficient';
 
@@ -22,8 +22,12 @@ export interface PooledResult {
   /** Weighted 25th / 75th percentile — the interquartile band, shown as uncertainty. */
   p25: number;
   p75: number;
-  /** How many studies backed this estimate (unweighted count). */
+  /** How many data points backed this estimate (unweighted count). Alias of findingCount. */
   n: number;
+  /** Number of distinct studies contributing to this estimate. */
+  studyCount: number;
+  /** Number of individual findings pooled. Same as `n`. */
+  findingCount: number;
   /** 'ok' = enough studies to report; 'insufficient' = too few to say anything. */
   scope: PoolScope;
 }
@@ -69,6 +73,33 @@ function studyWeight(s: Study): number {
 }
 
 /**
+ * CI precision bonus for a single finding. Tight confidence intervals get up to
+ * 3× weight; wide intervals drop to 0.5×. Findings without reported CIs get
+ * neutral 1×. Both bounds are converted to the display scale via effectToImpact
+ * so the width comparison is apples-to-apples across effect types.
+ */
+function ciPrecisionFactor(f: Finding): number {
+  if (f.ciLow == null || f.ciHigh == null) return 1;
+  const lo = effectToImpact({ effectType: f.effectType, effectValue: f.ciLow, effectDirection: f.effectDirection });
+  const hi = effectToImpact({ effectType: f.effectType, effectValue: f.ciHigh, effectDirection: f.effectDirection });
+  if (lo === null || hi === null) return 1;
+  const width = Math.abs(hi - lo);
+  if (width <= 0) return 1;
+  return Math.min(3, Math.max(0.5, 15 / width));
+}
+
+/**
+ * Quality weight for a single finding = sample-size weight × design-tier weight
+ * × CI precision factor. Prefers the finding-level sampleSize with the study-level
+ * sampleSize as fallback. Design is a study-level property.
+ */
+function findingWeight(f: Finding, s: Study): number {
+  const sizeWeight = Math.sqrt(Math.max(1, f.sampleSize || s.sampleSize || 0));
+  const designWeight = s.studyDesign ? DESIGN_WEIGHT[s.studyDesign] : 1;
+  return sizeWeight * designWeight * ciPrecisionFactor(f);
+}
+
+/**
  * Weighted quantile via cumulative-midpoint plotting positions with linear
  * interpolation. `sortedAsc` must be sorted ascending by value.
  */
@@ -106,6 +137,8 @@ function summarize(values: WeightedValue[], scope: PoolScope): PooledResult {
     p25: round1(weightedQuantile(sorted, 0.25)),
     p75: round1(weightedQuantile(sorted, 0.75)),
     n: sorted.length,
+    studyCount: 0,
+    findingCount: sorted.length,
     scope,
   };
 }
@@ -125,20 +158,42 @@ export function pooledImpact(
   domain: HealthDomain,
   age?: number,
 ): PooledResult {
-  const pool = studies
-    .filter((s) => s.domain === domain)
-    .map((s) => ({ s, v: studyImpact(s) }))
-    .filter((x): x is { s: Study; v: number } => x.v !== null)
-    .filter((x) => {
-      if (age === undefined) return true;
-      return x.s.meanAge > 0 && Math.abs(x.s.meanAge - age) <= 3;
-    });
+  const weighted: WeightedValue[] = [];
+  const contributingIds = new Set<string>();
 
-  const weighted = pool.map((x) => ({ v: x.v, w: studyWeight(x.s) }));
+  for (const s of studies) {
+    // Age gate — study-level, identical to prior behavior
+    if (age !== undefined) {
+      if (!(s.meanAge > 0 && Math.abs(s.meanAge - age) <= 3)) continue;
+    }
+
+    if (s.findings && s.findings.length > 0) {
+      // Finding-level pool: every finding in the domain contributes
+      for (const f of s.findings) {
+        if (f.domain === domain && f.variance !== null) {
+          weighted.push({ v: f.variance, w: findingWeight(f, s) });
+          contributingIds.add(s.id);
+        }
+      }
+    } else {
+      // No findings extracted — fall back to study-level top-line
+      if (s.domain === domain) {
+        const impact = studyImpact(s);
+        if (impact !== null) {
+          weighted.push({ v: impact, w: studyWeight(s) });
+          contributingIds.add(s.id);
+        }
+      }
+    }
+  }
+
+  const studyCount = contributingIds.size;
+  const findingCount = weighted.length;
   const threshold = age !== undefined ? MIN_STUDIES_AGE : MIN_STUDIES;
 
-  if (weighted.length < threshold) {
-    return { median: 0, p25: 0, p75: 0, n: weighted.length, scope: 'insufficient' };
+  if (studyCount < threshold) {
+    return { median: 0, p25: 0, p75: 0, n: findingCount, studyCount, findingCount, scope: 'insufficient' };
   }
-  return summarize(weighted, 'ok');
+  const result = summarize(weighted, 'ok');
+  return { ...result, studyCount, findingCount, n: findingCount };
 }

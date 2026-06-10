@@ -254,24 +254,35 @@ export default function App() {
     }
     return DOMAINS.map((domain) => {
       const studies = byDomain.get(domain) || [];
-      if (studies.length === 0) return { domain, n: 0, label: null };
-      // Weighted median per-hour effect (sample-size weighted)
-      const weighted = studies
-        .map((s) => ({ v: s.perHourEffect, w: Math.sqrt(Math.max(1, s.sampleSize || 0)), unit: s.perHourEffectUnit, type: s.perHourEffectType }))
+      if (studies.length === 0) return { domain, n: 0, totalN: 0, label: null };
+      // Group by effect type + unit so we never take a median across incompatible
+      // units (e.g. BMI points vs minutes vs odds ratios). Report the most-common
+      // measure for the domain, with its own sample-weighted median.
+      const groups = new Map<string, PerHourStudy[]>();
+      for (const st of studies) {
+        const key = `${st.perHourEffectType}|${st.perHourEffectUnit}`;
+        const g = groups.get(key) || [];
+        g.push(st);
+        groups.set(key, g);
+      }
+      let best: PerHourStudy[] = [];
+      for (const g of groups.values()) if (g.length > best.length) best = g;
+
+      const weighted = best
+        .map((st) => ({ v: st.perHourEffect, w: Math.sqrt(Math.max(1, st.sampleSize || 0)) }))
         .sort((a, b) => a.v - b.v);
-      const totalW = weighted.reduce((s, x) => s + x.w, 0);
+      const totalW = weighted.reduce((acc, x) => acc + x.w, 0);
       let cum = 0;
       let medianVal = weighted[0].v;
-      let medianUnit = weighted[0].unit;
-      let medianType = weighted[0].type;
       for (const x of weighted) {
         cum += x.w;
-        if (cum >= totalW / 2) { medianVal = x.v; medianUnit = x.unit; medianType = x.type; break; }
+        if (cum >= totalW / 2) { medianVal = x.v; break; }
       }
       return {
         domain,
-        n: studies.length,
-        label: formatPerHour(medianVal, medianType, medianUnit),
+        n: best.length,
+        totalN: studies.length,
+        label: formatPerHour(medianVal, best[0].perHourEffectType, best[0].perHourEffectUnit),
       };
     });
   }, [age]);
@@ -459,13 +470,15 @@ export default function App() {
                         <span style={{ color, fontWeight: 600 }}>{d.domain}</span>
                         <span style={{ color: '#475569' }}>
                           {d.label ? `${d.label}` : '—'}
-                          <span style={{ color: '#94a3b8', fontSize: 10, marginLeft: 4 }}>({d.n} study{d.n !== 1 ? 's' : ''})</span>
+                          <span style={{ color: '#94a3b8', fontSize: 10, marginLeft: 4 }}>
+                            ({d.n}{d.totalN > d.n ? ` of ${d.totalN}` : ''} stud{d.n === 1 && d.totalN === d.n ? 'y' : 'ies'})
+                          </span>
                         </span>
                       </div>
                     );
                   })}
                   <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 6 }}>
-                    Weighted median of dose-response studies matching the selected age (±3yr).
+                    Sample-weighted median per additional hour, using each domain's most-common measure (studies matching the selected age, ±3yr).
                   </div>
                 </div>
               )}
@@ -553,7 +566,7 @@ export default function App() {
                     <p style={s.impactStat}>
                       {insufficient
                         ? 'Limited data'
-                        : `IQR ${pooled.p25.toFixed(0)} to ${pooled.p75.toFixed(0)} · n=${pooled.n}`}
+                        : `IQR ${pooled.p25.toFixed(0)} to ${pooled.p75.toFixed(0)} · ${pooled.studyCount} studies · ${pooled.findingCount} findings`}
                     </p>
                     {perHour && perHour.label && (
                       <p style={{ ...s.impactStat, color: DOMAIN_COLORS[data.domain], fontWeight: 700, marginTop: 4, borderTop: '1px solid #f1f5f9', paddingTop: 4 }}>
@@ -606,7 +619,7 @@ export default function App() {
                       formatter={(value, _name, item) => {
                         const p = item?.payload;
                         if (p?.insufficient) return ['insufficient data', 'Impact'];
-                        return [`${Number(value).toFixed(1)}% (n=${p?.pooled.n})`, 'Median impact'];
+                        return [`${Number(value).toFixed(1)}% (${p?.pooled.studyCount} studies)`, 'Median impact'];
                       }}
                     />
                     <ReferenceLine y={0} stroke="#94a3b8" strokeWidth={2} />
