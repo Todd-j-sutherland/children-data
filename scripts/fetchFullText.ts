@@ -106,6 +106,7 @@ async function main(): Promise<void> {
       pmid: null,
       pmcid: null,
       oaPdfUrl: null,
+      publicationYear: 0,
     };
 
     const result: FullTextResult = await resolveFullText({

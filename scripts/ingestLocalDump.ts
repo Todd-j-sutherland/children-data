@@ -1,6 +1,6 @@
 import 'dotenv/config';
 
-import { readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   sleep,
@@ -11,6 +11,7 @@ import {
   mapPool,
   shortId,
 } from './lib/pipeline.ts';
+import { parseStudyDump, type ParsedStudy } from './lib/dumpParser.ts';
 import {
   effectToImpact,
   type EffectType,
@@ -76,13 +77,6 @@ interface LLMEvaluation {
   evaluationConfidence: number;
 }
 
-interface ParsedStudy {
-  id: string;
-  title: string;
-  citations: number;
-  abstract: string;
-}
-
 // Configuration
 
 const DUMP_PATH = resolve(import.meta.dirname, '../study-dump.md');
@@ -119,27 +113,6 @@ const deepseek = createDeepseekClient();
 function validateDomain(value: unknown): HealthDomain {
   if (value === 'Cognitive' || value === 'Behavioral' || value === 'Sleep' || value === 'Physical') return value;
   return 'Cognitive';
-}
-
-// Markdown parser
-
-function parseStudyDump(filePath: string): ParsedStudy[] {
-  const raw = readFileSync(filePath, 'utf-8');
-  const blocks = raw.split(/\n## \d+\. /);
-  blocks.shift();
-
-  const studies: ParsedStudy[] = [];
-  for (const block of blocks) {
-    const title = block.split('\n')[0].trim();
-    const idMatch = block.match(/- \*\*ID:\*\* (https:\/\/openalex\.org\/\S+)/);
-    const id = idMatch ? idMatch[1] : '';
-    const citeMatch = block.match(/- \*\*Citations:\*\* (\d+)/);
-    const citations = citeMatch ? parseInt(citeMatch[1], 10) : 0;
-    const codeMatch = block.match(/```\n([\s\S]*?)```/);
-    const abstract = codeMatch ? codeMatch[1].trim() : '';
-    if (title && id) studies.push({ id, title, citations, abstract });
-  }
-  return studies;
 }
 
 // LLM Evaluator

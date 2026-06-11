@@ -36,6 +36,8 @@ export interface Finding {
   ageMax: number;
   contentType: ContentType;
   significance: Significance;
+  /** Study design for this specific finding (may differ from parent study for meta-analyses) */
+  studyDesign?: StudyDesign;
   /** Short phrase describing the outcome (e.g. "BMI z-score", "vocabulary") */
   outcome: string;
   /** Discrete screen-time category effects, when the paper reports them. Most findings won't have this. */

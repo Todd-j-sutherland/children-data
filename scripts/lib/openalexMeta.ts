@@ -5,11 +5,13 @@ export interface PaperMeta {
   pmid: string | null;
   pmcid: string | null;
   oaPdfUrl: string | null;
+  publicationYear: number;
 }
 
 interface OpenAlexResult {
   id: string;
   doi?: string;
+  publication_year?: number;
   ids?: {
     pmid?: string;
     pmcid?: string;
@@ -38,7 +40,7 @@ export async function resolveMetadata(
     const shortIds = chunk.map((id) => shortId(id));
     const filter = shortIds.join('|');
     const url =
-      `https://api.openalex.org/works?filter=openalex_id:${filter}&select=id,doi,ids,best_oa_location,open_access&per-page=${CHUNK}`;
+      `https://api.openalex.org/works?filter=openalex_id:${filter}&select=id,doi,publication_year,ids,best_oa_location,open_access&per-page=${CHUNK}`;
 
     try {
       const res = await withRetry(() => fetch(url));
@@ -62,6 +64,7 @@ export async function resolveMetadata(
           pmid: r.ids?.pmid ?? null,
           pmcid: r.ids?.pmcid ?? null,
           oaPdfUrl: r.best_oa_location?.pdf_url ?? null,
+          publicationYear: typeof r.publication_year === 'number' ? r.publication_year : 0,
         });
       }
     } catch (err) {
