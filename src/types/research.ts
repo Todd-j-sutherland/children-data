@@ -10,6 +10,18 @@ export type Significance = 'significant' | 'notSignificant' | 'unclear';
 /** Primary kind of screen media examined. */
 export type ContentType = 'tv' | 'tablet' | 'mobile' | 'computer' | 'gaming' | 'educational' | 'mixed' | 'unspecified';
 
+/** A single dose-bin from a study that reports effects across discrete screen-time categories */
+export interface DoseBin {
+  lowH: number;            // bin lower bound, hours/day (0 if open-ended low)
+  highH: number;           // bin upper bound, hours/day (e.g. 99 for "4h+")
+  effectType: EffectType;  // vs the study's reference/lowest bin
+  effectValue: number;     // >= 0
+  effectDirection: EffectDirection;
+  ciLow: number | null;
+  ciHigh: number | null;
+  sampleSize: number;
+}
+
 /** A single quantitative finding extracted from a study's full text */
 export interface Finding {
   domain: HealthDomain;
@@ -26,6 +38,8 @@ export interface Finding {
   significance: Significance;
   /** Short phrase describing the outcome (e.g. "BMI z-score", "vocabulary") */
   outcome: string;
+  /** Discrete screen-time category effects, when the paper reports them. Most findings won't have this. */
+  doseBins?: DoseBin[];
 }
 
 /** A single academic study with LLM-extracted domain-specific metrics */

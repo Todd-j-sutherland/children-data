@@ -9,7 +9,7 @@ import type { Study, HealthDomain } from './types/research.ts';
 import { studyImpact } from './lib/effectSize.ts';
 import { pooledImpact } from './lib/aggregate.ts';
 import {
-  domainGrid, nativeUnitNote, gridStudyCount,
+  domainGrid, nativeUnitNote, gridStudyCount, measuredBinCount,
   AGE_BANDS, HOUR_BINS, ageBandLabel, hourBinLabel,
 } from './lib/doseGrid.ts';
 import realStudiesData from './data/realStudies.json';
@@ -201,17 +201,17 @@ const DoseResponseChart = memo(function DoseResponseChart({
   );
 });
 
-// Age × hours dose grid. Built ONLY from the per-hour-slope studies — every cell
-// is a linear (slope × hours) extrapolation, and most cells are empty because the
-// dose×age evidence is sparse. The empty cells are the point: they show the gap.
+// Age × hours dose grid. Prefers measured doseBins (■) over per-hour-slope
+// extrapolation (△). Empty cells (—) show where evidence is too thin.
 const DoseAgeGrid = memo(function DoseAgeGrid({
-  studies, age, screenTime,
+  perHourStudies, corpusStudies, age, screenTime,
 }: {
-  studies: PerHourStudy[]; age: number; screenTime: number;
+  perHourStudies: PerHourStudy[]; corpusStudies: Study[]; age: number; screenTime: number;
 }) {
   const [domain, setDomain] = useState<HealthDomain>('Behavioral');
-  const grid = useMemo(() => domainGrid(studies, domain), [studies, domain]);
-  const totalN = useMemo(() => gridStudyCount(studies), [studies]);
+  const grid = useMemo(() => domainGrid(perHourStudies, corpusStudies, domain), [perHourStudies, corpusStudies, domain]);
+  const totalN = useMemo(() => gridStudyCount(perHourStudies), [perHourStudies]);
+  const measuredN = useMemo(() => measuredBinCount(corpusStudies), [corpusStudies]);
   const activeAgeRow = AGE_BANDS.findIndex(([lo, hi]) => age >= lo && age < hi);
   const activeHourCol = HOUR_BINS.findIndex(([lo, hi]) => screenTime >= lo && screenTime < hi);
 
@@ -219,9 +219,11 @@ const DoseAgeGrid = memo(function DoseAgeGrid({
     <div style={s.chartCard}>
       <h2 style={s.cardTitle}>Dose × Age Detail</h2>
       <p style={{ fontSize: 12, color: '#94a3b8', margin: '-12px 0 10px 0' }}>
-        Estimated effect per age band and daily-hours bin, from the {totalN} studies that report a
-        per-additional-hour effect. Cells are a <strong>linear extrapolation</strong> (per-hour slope ×
-        hours), not measured hour-by-hour data — and most are blank because the evidence is thin.
+        Estimated effect per age band and daily-hours bin. Cells marked ■ are measured from
+        studies that report discrete screen-time categories
+        {measuredN > 0 ? ` (${measuredN} dose-bin data points available)` : ''};
+        cells marked △ are <strong>linear extrapolations</strong> from the {totalN} studies
+        that report a per-additional-hour effect. Most cells are blank because the evidence is thin.
       </p>
 
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
@@ -254,7 +256,7 @@ const DoseAgeGrid = memo(function DoseAgeGrid({
         </thead>
         <tbody>
           {grid.map((row, ri) => {
-            const note = nativeUnitNote(studies, domain, AGE_BANDS[ri]);
+            const note = nativeUnitNote(perHourStudies, domain, AGE_BANDS[ri]);
             const rowActive = ri === activeAgeRow;
             return (
               <tr key={ri} style={{ background: rowActive ? '#f8fafc' : undefined }}>
@@ -274,7 +276,9 @@ const DoseAgeGrid = memo(function DoseAgeGrid({
                       ) : (
                         <span style={{ color: severityColor(cell.value), fontWeight: 700 }}>
                           {cell.value > 0 ? '+' : ''}{cell.value}%
-                          <span style={{ color: '#94a3b8', fontWeight: 400, fontSize: 10 }}> △{cell.n}</span>
+                          <span style={{ color: '#94a3b8', fontWeight: 400, fontSize: 10 }}>
+                            {' '}{cell.source === 'measured' ? '■' : '△'}{cell.n}
+                          </span>
                         </span>
                       )}
                     </td>
@@ -289,7 +293,7 @@ const DoseAgeGrid = memo(function DoseAgeGrid({
         </tbody>
       </table>
       <p style={{ fontSize: 10, color: '#94a3b8', margin: '10px 0 0 0' }}>
-        △n = number of studies behind the per-hour slope (≥2 required; cells often hinge on one large study).
+        ■n = measured from dose-category bin data; △n = extrapolated from per-hour slope (≥2 required).
         "other measures" lists effects in non-% units (β, BMI points, minutes) that can't be merged into the grid.
         Highlighted cell = your selected age &amp; screen time.
       </p>
@@ -738,7 +742,7 @@ export default function App() {
             <DoseResponseChart data={scatterData} />
 
             {/* Age × hours dose grid (per-hour-slope extrapolation; sparse on purpose) */}
-            <DoseAgeGrid studies={allPerHourStudies} age={age} screenTime={screenTime} />
+            <DoseAgeGrid perHourStudies={allPerHourStudies} corpusStudies={allStudies} age={age} screenTime={screenTime} />
 
           </div>
         </div>

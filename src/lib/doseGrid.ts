@@ -1,19 +1,13 @@
 /**
  * Age × screen-time-hours dose grid.
  *
- * HONESTY NOTE: the corpus has no per-hour-bin tables — only ~20 studies that
- * report a single "per additional hour" odds ratio (plus a handful in other
- * units). So every grid value here is a LINEAR extrapolation: a domain/age
- * band's weighted-median per-hour effect, multiplied by the hour-bin midpoint.
- * It is NOT measured hour-by-hour data, and most cells have too few studies to
- * show at all. The grid's main job is to make that evidence gap visible.
- *
- * Only odds-ratio / percent slopes feed the numeric cells (they convert to the
- * common display scale via effectToImpact). β / unit-change slopes can't be
- * merged into a % and are surfaced separately as native-unit notes.
+ * When a study reports effects across discrete screen-time categories (doseBins),
+ * those MEASURED estimates are preferred over the linear per-hour-slope
+ * extrapolation. Cells backed by ≥2 doseBins show ■ (measured); cells that fall
+ * back to the per-hour slope show △ (extrapolated). Empty cells = insufficient.
  */
 
-import type { HealthDomain } from '../types/research.ts';
+import type { HealthDomain, Study, DoseBin } from '../types/research.ts';
 import { effectToImpact } from './effectSize.ts';
 
 export const AGE_BANDS: [number, number][] = [
@@ -46,7 +40,7 @@ interface PerHourStudy {
 
 export interface CellEstimate {
   value: number | null; // signed % on the display scale, or null if insufficient
-  n: number; // studies backing the per-hour slope for this domain+age band
+  n: number; // studies/bins backing the estimate
   source: 'measured' | 'extrapolated' | 'insufficient';
 }
 
@@ -88,6 +82,66 @@ function inBand(age: number, [lo, hi]: [number, number]): boolean {
   return age > 0 && age >= lo && age < hi;
 }
 
+/** Check if bin [lowH, highH] overlaps grid hour-bin [gridLo, gridHi]. */
+function overlaps(bin: DoseBin, [gridLo, gridHi]: [number, number]): boolean {
+  return bin.lowH < gridHi && bin.highH > gridLo;
+}
+
+/**
+ * A trustworthy, dose-specific bin: a bounded category from a study we actually
+ * read the FULL TEXT of. Excludes (a) abstract-only studies — the extractor
+ * fabricated category tables from abstracts that don't contain them; (b)
+ * whole-range "0–99" bins that carry no dose information (they'd smear one
+ * overall effect across every hour column); (c) zero-width reference rows.
+ */
+function isUsableBin(study: Study, bin: DoseBin): boolean {
+  if (!study.fullTextSource || study.fullTextSource === 'abstract') return false;
+  if (bin.lowH === bin.highH) return false;
+  if (bin.lowH <= 0 && bin.highH >= 90) return false;
+  return true;
+}
+
+/**
+ * Try to build a measured cell from doseBins in the corpus.
+ * Returns null if fewer than MIN_STUDIES_CELL bins match.
+ */
+function measuredCellEstimate(
+  corpusStudies: Study[],
+  domain: HealthDomain,
+  ageBand: [number, number],
+  hourBin: [number, number],
+): CellEstimate | null {
+  const points: { v: number; w: number }[] = [];
+  for (const study of corpusStudies) {
+    if (!study.findings) continue;
+    if (!inBand(study.meanAge, ageBand)) continue;
+    for (const finding of study.findings) {
+      if (finding.domain !== domain) continue;
+      if (!finding.doseBins) continue;
+      for (const bin of finding.doseBins) {
+        if (!isUsableBin(study, bin)) continue;
+        if (!overlaps(bin, hourBin)) continue;
+        const impact = effectToImpact({
+          effectType: bin.effectType,
+          effectValue: bin.effectValue,
+          effectDirection: bin.effectDirection,
+        });
+        if (impact === null) continue;
+        points.push({
+          v: impact,
+          w: Math.sqrt(Math.max(1, bin.sampleSize)),
+        });
+      }
+    }
+  }
+  if (points.length < MIN_STUDIES_CELL) return null;
+  return {
+    value: Math.round(weightedMedian(points) * 10) / 10,
+    n: points.length,
+    source: 'measured',
+  };
+}
+
 /**
  * The per-hour % slope for one domain + age band (weighted median across the
  * odds-ratio/percent studies there), plus the contributing study count.
@@ -108,27 +162,42 @@ function perHourSlope(
   return { slope: weightedMedian(pts), n: pts.length };
 }
 
-/** One grid cell: per-hour slope × hour-bin midpoint (linear extrapolation). */
+/**
+ * One grid cell: prefers measured doseBins (■), falls back to per-hour slope
+ * extrapolation (△), or marks insufficient (—).
+ */
 export function cellEstimate(
-  studies: PerHourStudy[],
+  perHourStudies: PerHourStudy[],
+  corpusStudies: Study[],
   domain: HealthDomain,
   ageBand: [number, number],
   hourBin: [number, number],
 ): CellEstimate {
-  const { slope, n } = perHourSlope(studies, domain, ageBand);
+  // 1) Try measured doseBins first
+  const measured = measuredCellEstimate(corpusStudies, domain, ageBand, hourBin);
+  if (measured) return measured;
+
+  // 2) Fall back to per-hour slope extrapolation
+  const { slope, n } = perHourSlope(perHourStudies, domain, ageBand);
   if (slope === null) return { value: null, n, source: 'insufficient' };
   const value = Math.round(slope * binMidpoint(hourBin) * 10) / 10;
   return { value, n, source: 'extrapolated' };
 }
 
 /** Full AGE_BANDS × HOUR_BINS grid for a domain. */
-export function domainGrid(studies: PerHourStudy[], domain: HealthDomain): CellEstimate[][] {
+export function domainGrid(
+  perHourStudies: PerHourStudy[],
+  corpusStudies: Study[],
+  domain: HealthDomain,
+): CellEstimate[][] {
   return AGE_BANDS.map((ageBand) =>
-    HOUR_BINS.map((hourBin) => cellEstimate(studies, domain, ageBand, hourBin)),
+    HOUR_BINS.map((hourBin) =>
+      cellEstimate(perHourStudies, corpusStudies, domain, ageBand, hourBin),
+    ),
   );
 }
 
-/** Native-unit slopes (β / unit-change) that can't enter the % grid — shown as notes. */
+/** Native-unit slopes (β / unitChange) that can't enter the % grid — shown as notes. */
 export function nativeUnitNote(
   studies: PerHourStudy[],
   domain: HealthDomain,
@@ -155,4 +224,39 @@ export function gridStudyCount(studies: PerHourStudy[]): number {
       (s.perHourEffectType === 'oddsRatio' || s.perHourEffectType === 'percent') &&
       slopeToPerHourPct(s) !== null,
   ).length;
+}
+
+/** Count distinct doseBin data points available in the corpus (across all domains). */
+export function measuredBinCount(corpusStudies: Study[]): number {
+  let count = 0;
+  for (const study of corpusStudies) {
+    if (!study.findings) continue;
+    for (const finding of study.findings) {
+      if (!finding.doseBins) continue;
+      for (const bin of finding.doseBins) if (isUsableBin(study, bin)) count++;
+    }
+  }
+  return count;
+}
+
+/** Count how many grid cells become 'measured' across all domains. */
+export function measuredCellCount(
+  perHourStudies: PerHourStudy[],
+  corpusStudies: Study[],
+): { domain: HealthDomain; measured: number; extrapolated: number; insufficient: number }[] {
+  const domains: HealthDomain[] = ['Cognitive', 'Behavioral', 'Sleep', 'Physical'];
+  return domains.map((domain) => {
+    const grid = domainGrid(perHourStudies, corpusStudies, domain);
+    let measured = 0;
+    let extrapolated = 0;
+    let insufficient = 0;
+    for (const row of grid) {
+      for (const cell of row) {
+        if (cell.source === 'measured') measured++;
+        else if (cell.source === 'extrapolated') extrapolated++;
+        else insufficient++;
+      }
+    }
+    return { domain, measured, extrapolated, insufficient };
+  });
 }

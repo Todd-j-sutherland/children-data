@@ -31,6 +31,7 @@ import {
 import type {
   Study,
   Finding,
+  DoseBin,
   StudyDesign,
   Significance,
   ContentType,
@@ -227,10 +228,24 @@ Output ONLY a JSON object with this schema:
       "contentType": "tv" | "tablet" | "mobile" | "computer" | "gaming" | "educational" | "mixed" | "unspecified",
       "ageMin": <number, 0 if not reported>,
       "ageMax": <number, 0 if not reported>,
-      "outcome": "<short phrase, e.g. 'BMI z-score', 'vocabulary score', 'sleep duration'>"
+      \"outcome\": \"<short phrase, e.g. 'BMI z-score', 'vocabulary score', 'sleep duration'>\",
+      \"doseBins\": [
+        {
+          \"lowH\": <number, hours/day lower bound, 0 if open-ended low>,
+          \"highH\": <number, hours/day upper bound, 99 for open top like '4h+'>,
+          \"effectType\": \"percent\" | \"oddsRatio\" | \"cohensD\" | \"correlation\" | \"none\",
+          \"effectValue\": <number, always >= 0>,
+          \"effectDirection\": \"worse\" | \"better\" | \"none\",
+          \"ciLow\": <number | null>,
+          \"ciHigh\": <number | null>,
+          \"sampleSize\": <number, 0 if not reported>
+        }
+      ]
     }
   ]
 }
+
+DOSE BINS (OPTIONAL): If and ONLY if the paper reports this outcome across DISCRETE screen-time categories/bins (e.g. quartiles, <1h/1-2h/2+h, tertiles), list each non-reference bin with its hour range (lowH, highH; use 99 for an open top like '4h+'), the effect vs the reference bin (effectType/effectValue/effectDirection), CI, and n. If the paper only gives a single overall or per-hour effect, OMIT doseBins entirely. Do NOT invent bins.
 
 DOMAIN GUIDE:
 - Cognitive: literacy, vocabulary, executive function, attention, IQ, academic, language, school readiness, memory
@@ -264,6 +279,17 @@ OUTCOME: A SHORT phrase (1-5 words) describing what was measured. Examples: "BMI
 
 // ── LLM call ──
 
+interface LLMDoseBin {
+  lowH: number;
+  highH: number;
+  effectType: string;
+  effectValue: number;
+  effectDirection: string;
+  ciLow: number | null;
+  ciHigh: number | null;
+  sampleSize: number;
+}
+
 interface LLMFinding {
   domain: string;
   effectType: string;
@@ -278,6 +304,7 @@ interface LLMFinding {
   ageMin: number;
   ageMax: number;
   outcome: string;
+  doseBins?: LLMDoseBin[];
 }
 
 interface LLMResponse {
@@ -341,6 +368,31 @@ async function extractFindings(text: string): Promise<Finding[]> {
       outcome:
         typeof f.outcome === 'string' ? f.outcome.slice(0, 120).trim() : '',
     };
+    // Parse doseBins when present
+    if (f.doseBins && Array.isArray(f.doseBins) && f.doseBins.length > 0) {
+      const bins: DoseBin[] = [];
+      for (const b of f.doseBins) {
+        if (typeof b.lowH !== 'number' || typeof b.highH !== 'number') continue;
+        const bin: DoseBin = {
+          lowH: Number.isFinite(b.lowH) ? Math.max(0, b.lowH) : 0,
+          highH: Number.isFinite(b.highH) ? Math.max(0, b.highH) : 0,
+          effectType: validateEffectType(b.effectType),
+          effectValue:
+            typeof b.effectValue === 'number'
+              ? Math.max(0, b.effectValue)
+              : 0,
+          effectDirection: validateEffectDir(b.effectDirection),
+          ciLow: numOrNull(b.ciLow),
+          ciHigh: numOrNull(b.ciHigh),
+          sampleSize:
+            typeof b.sampleSize === 'number'
+              ? Math.max(0, Math.round(b.sampleSize))
+              : 0,
+        };
+        bins.push(bin);
+      }
+      if (bins.length > 0) finding.doseBins = bins;
+    }
     findings.push(finding);
   }
   return findings;
