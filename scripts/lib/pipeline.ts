@@ -86,3 +86,31 @@ export async function mapPool<T, R>(
 export function shortId(id: string): string {
   return id.split('/').pop() ?? id;
 }
+
+/**
+ * OpenAlex GET with polite-pool identification and real 429 handling.
+ *
+ * Plain `fetch` resolves (not throws) on 429, so `withRetry(fetch)` never
+ * retries rate limits. This helper (a) appends `mailto=` so requests run in
+ * OpenAlex's polite pool with higher limits, (b) honors Retry-After / backs
+ * off exponentially on 429/503, (c) throws on other non-OK statuses so
+ * callers' catch blocks see them. Returns parsed JSON.
+ */
+export async function fetchOpenAlexJson<T = unknown>(url: string, tries = 6): Promise<T> {
+  const polite = url.includes('mailto=')
+    ? url
+    : `${url}${url.includes('?') ? '&' : '?'}mailto=sutho100@gmail.com`;
+  let lastStatus = 0;
+  for (let attempt = 0; attempt < tries; attempt++) {
+    const res = await fetch(polite);
+    if (res.status === 429 || res.status === 503) {
+      lastStatus = res.status;
+      const retryAfter = Number(res.headers.get('retry-after')) || 0;
+      await sleep(Math.max(retryAfter * 1000, 2000 * 2 ** attempt));
+      continue;
+    }
+    if (!res.ok) throw new Error(`OpenAlex HTTP ${res.status}`);
+    return (await res.json()) as T;
+  }
+  throw new Error(`OpenAlex rate-limited (HTTP ${lastStatus}) after ${tries} backoff attempts`);
+}

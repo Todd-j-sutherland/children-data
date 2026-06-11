@@ -1,4 +1,4 @@
-import { withRetry, sleep, shortId } from './pipeline.ts';
+import { sleep, shortId, fetchOpenAlexJson } from './pipeline.ts';
 
 export interface PaperMeta {
   doi: string | null;
@@ -43,15 +43,7 @@ export async function resolveMetadata(
       `https://api.openalex.org/works?filter=openalex_id:${filter}&select=id,doi,publication_year,ids,best_oa_location,open_access&per-page=${CHUNK}`;
 
     try {
-      const res = await withRetry(() => fetch(url));
-      if (!res.ok) {
-        console.warn(
-          `  OpenAlex batch failed HTTP ${res.status} at offset ${i}`,
-        );
-        continue;
-      }
-
-      const data = (await res.json()) as { results?: OpenAlexResult[] };
+      const data = await fetchOpenAlexJson<{ results?: OpenAlexResult[] }>(url);
       for (const r of data.results ?? []) {
         const key = shortId(r.id);
         let doi: string | null = null;

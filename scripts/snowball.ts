@@ -46,11 +46,15 @@ import type { Study, Finding } from '../src/types/research.ts';
 const CORPUS_PATH = resolve(import.meta.dirname, '../src/data/realStudies.json');
 const OUTPUT_PATH = resolve(import.meta.dirname, '../src/data/snowballed.json');
 const RAW_PATH = resolve(import.meta.dirname, '../data/snowball-raw.json');
-const CANDIDATES_PATH = resolve(import.meta.dirname, '../data/snowball-candidates.json');
-const CHECKPOINT_PATH = resolve(import.meta.dirname, '../data/snowball-checkpoint.json');
+const CANDIDATES_PATH = process.env.CANDIDATES_PATH
+  ? resolve(process.cwd(), process.env.CANDIDATES_PATH)
+  : resolve(import.meta.dirname, '../data/snowball-candidates.json');
+const CHECKPOINT_PATH = process.env.CHECKPOINT_PATH
+  ? resolve(process.cwd(), process.env.CHECKPOINT_PATH)
+  : resolve(import.meta.dirname, '../data/snowball-checkpoint.json');
 const FULLTEXT_DIR = resolve(import.meta.dirname, '../data/fulltext');
 
-const SNOWBALL_LIMIT = Number(process.env.SNOWBALL_LIMIT) || 1000;
+const SNOWBALL_LIMIT = Number(process.env.MEGA_LIMIT || process.env.SNOWBALL_LIMIT) || 2000;
 const CONCURRENCY = Math.max(1, Math.min(8, Number(process.env.CONCURRENCY) || 5));
 const STAGE = process.env.SNOWBALL_STAGE || 'all'; // discover | screen | ingest | all
 
@@ -363,6 +367,8 @@ async function stage3Ingest(candidates: Candidate[]): Promise<void> {
   let keptCount = 0;
   let totalFindings = 0;
   let findingsWithCI = 0;
+  let valueVerified = 0;
+  let valuePurged = 0;
 
   await mapPool(toProcess, CONCURRENCY, async (candidate) => {
     const sid = shortId(candidate.id);
@@ -399,6 +405,47 @@ async function stage3Ingest(candidates: Candidate[]): Promise<void> {
         : result.text || candidate.abstract;
 
       const findings = await withRetry(() => extractFindings(body));
+
+      // Value verification for abstract-sourced studies
+      if (sourceLabel === 'abstract' && findings.length > 0) {
+        const cachedText = result.text || candidate.abstract;
+        // Normalize Unicode minus → hyphen
+        const normText = cachedText.replace(/\u2212/g, '-');
+
+        for (const f of findings) {
+          // Only verify quantitative findings
+          if (f.effectType === 'none' || f.variance === null) continue;
+
+          const valStr = String(f.effectValue);
+          const vals = [valStr, f.effectValue.toFixed(2), f.effectValue.toFixed(1)];
+          const found = vals.some((v) => normText.includes(v));
+          valuePurged++;
+
+          if (!found) {
+            // Purge: null out variance and CI
+            (f as unknown as Record<string, unknown>).variance = null;
+            (f as unknown as Record<string, unknown>).ciLow = null;
+            (f as unknown as Record<string, unknown>).ciHigh = null;
+            continue;
+          }
+          valueVerified++;
+
+          // Verify CI bounds
+          if (f.ciLow !== null) {
+            const ciVals = [String(f.ciLow), f.ciLow.toFixed(2), f.ciLow.toFixed(1)];
+            if (!ciVals.some((v) => normText.includes(v))) {
+              (f as unknown as Record<string, unknown>).ciLow = null;
+            }
+          }
+          if (f.ciHigh !== null) {
+            const ciVals = [String(f.ciHigh), f.ciHigh.toFixed(2), f.ciHigh.toFixed(1)];
+            if (!ciVals.some((v) => normText.includes(v))) {
+              (f as unknown as Record<string, unknown>).ciHigh = null;
+            }
+          }
+        }
+      }
+
       const primary = pickPrimary(findings);
       const hasUsable = findings.some((f) => f.variance !== null) || primary !== null;
 
@@ -482,6 +529,8 @@ async function stage3Ingest(candidates: Candidate[]): Promise<void> {
   console.log(`  Dropped (no usable):    ${dropped}`);
   console.log(`  Total findings:         ${totalFindings}`);
   console.log(`  Findings with CI:       ${findingsWithCI}`);
+  console.log(`  Value verified:         ${valueVerified}`);
+  console.log(`  Value purged:           ${valuePurged}`);
   console.log(`  Output:                 ${OUTPUT_PATH}`);
   console.log(`  Checkpoint:             ${CHECKPOINT_PATH}`);
 }
