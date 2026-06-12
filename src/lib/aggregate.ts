@@ -47,7 +47,7 @@ const round1 = (x: number) => Math.round(x * 10) / 10;
 // Evidence-strength multiplier by study design. The screen-time literature is
 // ~70% cross-sectional, so giving RCTs/cohorts more pull moves the estimate
 // toward the stronger (causal) evidence. Unknown/legacy design -> 1 (neutral).
-const DESIGN_WEIGHT: Record<StudyDesign, number> = {
+export const DESIGN_WEIGHT: Record<StudyDesign, number> = {
   rct: 3,
   cohort: 2,
   caseControl: 1.5,
@@ -78,7 +78,7 @@ function studyWeight(s: Study): number {
  * neutral 1×. Both bounds are converted to the display scale via effectToImpact
  * so the width comparison is apples-to-apples across effect types.
  */
-function ciPrecisionFactor(f: Finding): number {
+export function ciPrecisionFactor(f: Finding): number {
   if (f.ciLow == null || f.ciHigh == null) return 1;
   const lo = effectToImpact({ effectType: f.effectType, effectValue: f.ciLow, effectDirection: f.effectDirection });
   const hi = effectToImpact({ effectType: f.effectType, effectValue: f.ciHigh, effectDirection: f.effectDirection });
@@ -93,7 +93,7 @@ function ciPrecisionFactor(f: Finding): number {
  * × CI precision factor. Prefers the finding-level sampleSize with the study-level
  * sampleSize as fallback. Design is a study-level property.
  */
-function findingWeight(f: Finding, s: Study): number {
+export function findingWeight(f: Finding, s: Study): number {
   const sizeWeight = Math.sqrt(Math.max(1, f.sampleSize || s.sampleSize || 0));
   const designWeight = s.studyDesign ? DESIGN_WEIGHT[s.studyDesign] : 1;
   return sizeWeight * designWeight * ciPrecisionFactor(f);

@@ -8,7 +8,8 @@
 
 import { writeFileSync, readFileSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { pooledImpact } from '../src/lib/aggregate.ts';
+import { pooledImpact, findingWeight, ciPrecisionFactor, DESIGN_WEIGHT } from '../src/lib/aggregate.ts';
+import { effectToImpact } from '../src/lib/effectSize.ts';
 import { studyImpact } from '../src/lib/effectSize.ts';
 import {
   domainGrid,
@@ -19,7 +20,9 @@ import {
   HOUR_BINS,
   type CellEstimate,
 } from '../src/lib/doseGrid.ts';
-import type { Study, HealthDomain } from '../src/types/research.ts';
+import type { Study, HealthDomain, Finding } from '../src/types/research.ts';
+import { wls, predict, type WLSResult } from './lib/metaReg.ts';
+import { shortId } from './lib/pipeline.ts';
 
 // ── Config ──
 
@@ -129,13 +132,38 @@ for (const content of contentValues) {
       cardsMap[ageKey] = DOMAINS.map((domain) => {
         const pooled = pooledImpact(studies, domain, age);
         const insufficient = pooled.scope === 'insufficient';
+
+        // Top 15 contributing study IDs by weight
+        const contribs: { sid: string; w: number }[] = [];
+        for (const s of studies) {
+          if (age !== undefined) {
+            if (!(s.meanAge > 0 && Math.abs(s.meanAge - age) <= 3)) continue;
+          }
+          if (s.findings && s.findings.length > 0) {
+            for (const f of s.findings) {
+              if (f.domain === domain && f.variance !== null) {
+                contribs.push({ sid: shortId(s.id), w: findingWeight(f, s) });
+              }
+            }
+          } else if (s.domain === domain) {
+            const impact = studyImpact(s);
+            if (impact !== null) {
+              const sw = Math.sqrt(Math.max(1, s.sampleSize ?? 0));
+              contribs.push({ sid: shortId(s.id), w: sw });
+            }
+          }
+        }
+        contribs.sort((a, b) => b.w - a.w);
+        const studyIds = [...new Set(contribs.slice(0, 15).map((c) => c.sid))];
+
         return {
           domain,
-          label: domain, // will be filled by DOMAIN_META in App
+          label: domain,
           pooled,
           insufficient,
           impact: insufficient ? 0 : pooled.median,
           spread: insufficient ? 0 : Math.round(((pooled.p75 - pooled.p25) / 2) * 10) / 10,
+          studyIds,
         };
       });
 
@@ -235,6 +263,7 @@ interface GridEntry {
   nativeNotes: Record<string, string | null>;
   studyCount: number;
   measuredBins: number;
+  cellStudyIds: Record<string, string[][]>;
 }
 
 const gridMap: Record<string, GridEntry> = {};
@@ -242,13 +271,48 @@ const gridMap: Record<string, GridEntry> = {};
 const totalGridN = gridStudyCount(allPerHourStudies);
 const totalMeasuredBins = measuredBinCount(allStudies);
 
+// Helper: check dose bin overlap
+function overlapsBin(bin: { lowH: number; highH: number }, [gridLo, gridHi]: [number, number]): boolean {
+  return bin.lowH < gridHi && bin.highH > gridLo;
+}
+
 for (let age = 0; age <= 12; age++) {
-  // Find the age band this age falls into
   const ageBand = AGE_BANDS.find(([lo, hi]) => age >= lo && age < hi);
   const domains: Record<string, CellEstimate[][]> = {};
   const nativeNotes: Record<string, string | null> = {};
+  const cellStudyIds: Record<string, string[][]> = {};
+
   for (const domain of DOMAINS) {
     domains[domain] = domainGrid(allPerHourStudies, allStudies, domain);
+
+    // Compute studyIds for measured cells (extrapolated cells leave [])
+    const idsGrid: string[][] = [];
+    for (const ageBandRow of AGE_BANDS) {
+      const rowIds: string[] = [];
+      for (const hourBin of HOUR_BINS) {
+        const sids = new Set<string>();
+        for (const study of allStudies) {
+          if (!study.findings) continue;
+          if (!(study.meanAge > 0 && study.meanAge >= ageBandRow[0] && study.meanAge < ageBandRow[1])) continue;
+          for (const finding of study.findings) {
+            if (finding.domain !== domain) continue;
+            if (!finding.doseBins) continue;
+            for (const bin of finding.doseBins) {
+              if (!study.fullTextSource || study.fullTextSource === 'abstract') continue;
+              if (bin.lowH === bin.highH) continue;
+              if (bin.lowH <= 0 && bin.highH >= 90) continue;
+              if (overlapsBin(bin, hourBin)) {
+                sids.add(shortId(study.id));
+              }
+            }
+          }
+        }
+        rowIds.push([...sids].slice(0, 10)); // store as array for JSON, cap 10
+      }
+      idsGrid.push(rowIds);
+    }
+    cellStudyIds[domain] = idsGrid;
+
     if (ageBand) {
       nativeNotes[domain] = nativeUnitNote(allPerHourStudies, domain, ageBand);
     } else {
@@ -260,6 +324,7 @@ for (let age = 0; age <= 12; age++) {
     nativeNotes,
     studyCount: totalGridN,
     measuredBins: totalMeasuredBins,
+    cellStudyIds,
   };
 }
 
@@ -304,6 +369,236 @@ const studyIndex: StudyIndexRow[] = allStudies.map((s) => ({
   impact: studyImpact(s),
 }));
 
+// ── Meta-regression ──
+
+console.log('Fitting meta-regression models…');
+
+interface FindingRow {
+  domain: HealthDomain;
+  variance: number;
+  age: number;        // best age: finding midpoint > study meanAge
+  dose: number;       // study dailyHours
+  contentType: string; // finding contentType > study contentType
+  weight: number;     // findingWeight
+}
+
+// Flatten all studies → findings into regression-ready rows
+const allRows: FindingRow[] = [];
+for (const study of allStudies) {
+  const ageFromStudy = study.meanAge && study.meanAge > 0 ? study.meanAge : 0;
+
+  if (study.findings && study.findings.length > 0) {
+    for (const f of study.findings) {
+      if (f.variance === null) continue;
+
+      // Best age: finding (ageMin+ageMax)/2 when either>0, else study meanAge if>0
+      let age = 0;
+      if (f.ageMin > 0 || f.ageMax > 0) {
+        age = (f.ageMin + f.ageMax) / 2;
+      } else if (ageFromStudy > 0) {
+        age = ageFromStudy;
+      }
+
+      // ContentType: finding > study
+      const ct = f.contentType && f.contentType !== 'unspecified'
+        ? f.contentType
+        : study.contentType && study.contentType !== 'unspecified'
+          ? study.contentType
+          : 'unspecified';
+
+      const dose = study.dailyHours && study.dailyHours > 0 ? study.dailyHours : 0;
+
+      allRows.push({
+        domain: f.domain as HealthDomain,
+        variance: f.variance,
+        age,
+        dose,
+        contentType: ct,
+        weight: findingWeight(f, study),
+      });
+    }
+  } else {
+    // Fall back to study-level top-line
+    const impact = studyImpact(study);
+    if (impact === null) continue;
+    const ct = study.contentType && study.contentType !== 'unspecified' ? study.contentType : 'unspecified';
+    allRows.push({
+      domain: study.domain as HealthDomain,
+      variance: impact,
+      age: ageFromStudy,
+      dose: study.dailyHours && study.dailyHours > 0 ? study.dailyHours : 0,
+      contentType: ct,
+      weight: Math.sqrt(Math.max(1, study.sampleSize ?? 0)),
+    });
+  }
+}
+
+const DEVICES = ['mobile', 'gaming', 'computer', 'tablet', 'educational', 'mixed'] as const;
+const rowCount = allRows.length;
+console.log(`  ${rowCount} rows for regression`);
+
+// ── Dose-bin contrast rows for Model B ──
+// Model B must NOT regress on study-level dailyHours: that fits between-study
+// selection (which papers chose to examine high exposure), not dose-response,
+// and produced sign-flipped slopes (e.g. "+4%/hr better sleep"). Dose-bins are
+// WITHIN-study contrasts vs each paper's own reference category — the honest
+// dose signal. Same usability rule as the dose grid: full-text studies only,
+// bounded bins (no 0-0 reference rows, no whole-range 0-99 bins).
+interface BinRow { domain: HealthDomain; y: number; h: number; age: number; weight: number }
+const binRows: BinRow[] = [];
+for (const study of allStudies) {
+  if (!study.fullTextSource || study.fullTextSource === 'abstract') continue;
+  if (!study.findings) continue;
+  const age = study.meanAge && study.meanAge > 0 ? study.meanAge : 0;
+  if (age <= 0) continue;
+  const designW = study.studyDesign ? DESIGN_WEIGHT[study.studyDesign] : 1;
+  for (const f of study.findings) {
+    for (const b of f.doseBins ?? []) {
+      if (b.lowH === b.highH) continue;
+      if (b.lowH <= 0 && b.highH >= 90) continue;
+      const y = effectToImpact({ effectType: b.effectType, effectValue: b.effectValue, effectDirection: b.effectDirection });
+      if (y === null) continue;
+      const hiH = b.highH >= 90 ? b.lowH + 2 : b.highH; // open-top bins: midpoint at lowH+1
+      const h = (b.lowH + hiH) / 2;
+      if (!(h >= 0 && h <= 10)) continue;
+      const sizeW = Math.sqrt(Math.max(1, b.sampleSize || study.sampleSize || 0));
+      binRows.push({ domain: f.domain as HealthDomain, y, h, age, weight: sizeW * designW * ciPrecisionFactor(b as never) });
+    }
+  }
+}
+console.log(`  ${binRows.length} within-study dose-bin contrast rows for Model B`);
+
+// Per-domain fits
+interface TrendOutput {
+  byHours: Record<string, Record<string, { h: number; y: number; lo: number; hi: number }[]>>;
+  deviceOffsets: Record<string, { device: string; est: number; lo: number; hi: number }[]>;
+  fit: Record<string, {
+    modelA: { n: number; r2: number } | null;
+    modelB: { n: number; r2: number; slopePerHour: number; slopeLo: number; slopeHi: number } | null;
+  }>;
+}
+
+const trends: TrendOutput = {
+  byHours: {},
+  deviceOffsets: {} as Record<string, { device: string; est: number; lo: number; hi: number }[]>,
+  fit: {} as Record<string, any>,
+};
+
+// Sanity tracker
+let sanityErrors: string[] = [];
+
+function assertSanity(label: string, cond: boolean, detail: string) {
+  if (!cond) sanityErrors.push(`SANITY FAIL [${label}]: ${detail}`);
+}
+
+for (const domain of DOMAINS) {
+  const dRows = allRows.filter((r) => r.domain === domain);
+
+  // ── Model A: age × device ──
+  const aRows = dRows.filter((r) => r.age > 0 && r.contentType !== 'unspecified');
+  let modelA: WLSResult | null = null;
+  if (aRows.length >= 100) {
+    const X: number[][] = [];
+    const yVals: number[] = [];
+    const wVals: number[] = [];
+    for (const r of aRows) {
+      const ageC = r.age - 6;
+      const xrow = [1, ageC];
+      for (const dev of DEVICES) xrow.push(r.contentType === dev ? 1 : 0);
+      X.push(xrow);
+      yVals.push(r.variance);
+      wVals.push(r.weight);
+    }
+    try {
+      modelA = wls(X, yVals, wVals);
+    } catch { /* leave null */ }
+  }
+
+  // ── Model B: age × dose, fitted on WITHIN-study dose-bin contrasts ──
+  const bRows = binRows.filter((r) => r.domain === domain);
+  let modelB: WLSResult | null = null;
+  if (bRows.length >= 30) {
+    const X: number[][] = [];
+    const yVals: number[] = [];
+    const wVals: number[] = [];
+    for (const r of bRows) {
+      X.push([1, r.age - 6, r.h]);
+      yVals.push(r.y);
+      wVals.push(r.weight);
+    }
+    try {
+      modelB = wls(X, yVals, wVals);
+    } catch { /* leave null */ }
+  }
+
+  // ── Store fit info ──
+  trends.fit[domain] = {
+    modelA: modelA ? { n: modelA.n, r2: modelA.r2 } : null,
+    modelB: modelB
+      ? {
+          n: modelB.n,
+          r2: modelB.r2,
+          slopePerHour: modelB.beta[2],
+          slopeLo: modelB.beta[2] - 1.96 * modelB.se[2],
+          slopeHi: modelB.beta[2] + 1.96 * modelB.se[2],
+        }
+      : null,
+  };
+
+  // ── Predict byHours for age 0..12 ──
+  if (modelB && !isNaN(modelB.r2)) {
+    for (let age = 0; age <= 12; age++) {
+      const ageC = age - 6;
+      const hours: { h: number; y: number; lo: number; hi: number }[] = [];
+      for (let h = 0; h <= 8; h += 0.5) {
+        const x0 = [1, ageC, h];
+        const pred = predict(x0, modelB.beta, modelB.cov);
+        hours.push({ h, y: pred.y, lo: pred.lo, hi: pred.hi });
+      }
+      const ageKey = String(age);
+      if (!trends.byHours[ageKey]) trends.byHours[ageKey] = {};
+      trends.byHours[ageKey][domain] = hours;
+
+      // Sanity checks
+      for (const pt of hours) {
+        assertSanity(`${domain}-B-age${age}-h${pt.h}`, !isNaN(pt.y) && isFinite(pt.y), `y=${pt.y}`);
+        assertSanity(`${domain}-B-age${age}-h${pt.h}`, pt.lo <= pt.y && pt.y <= pt.hi, `lo=${pt.lo} y=${pt.y} hi=${pt.hi}`);
+      }
+    }
+  }
+
+  // ── Device offsets from Model A ──
+  if (modelA && !isNaN(modelA.r2)) {
+    const offsets: { device: string; est: number; lo: number; hi: number }[] = [];
+    for (let di = 0; di < DEVICES.length; di++) {
+      const coefIdx = 2 + di; // intercept=0, ageC=1, devices start at 2
+      const est = modelA.beta[coefIdx];
+      const se = modelA.se[coefIdx];
+      const lo = est - 1.96 * se;
+      const hi = est + 1.96 * se;
+      offsets.push({ device: DEVICES[di], est, lo, hi });
+    }
+    trends.deviceOffsets[domain] = offsets;
+  } else {
+    trends.deviceOffsets[domain] = [];
+  }
+}
+
+// ── Sanity summary ──
+if (sanityErrors.length > 0) {
+  console.error(`\nSANITY CHECK FAILED (${sanityErrors.length} errors):`);
+  for (const err of sanityErrors.slice(0, 20)) console.error(`  ${err}`);
+  if (sanityErrors.length > 20) console.error(`  ... and ${sanityErrors.length - 20} more`);
+  process.exit(1);
+}
+console.log(`  Sanity checks passed (${rowCount} rows, per-domain n reported below)`);
+for (const domain of DOMAINS) {
+  const f = trends.fit[domain];
+  const a = f.modelA ? `A: n=${f.modelA.n} r²=${f.modelA.r2.toFixed(3)}` : 'A: null';
+  const b = f.modelB ? `B: n=${f.modelB.n} r²=${f.modelB.r2.toFixed(3)} slope=${f.modelB.slopePerHour.toFixed(1)}/h (${f.modelB.slopeLo.toFixed(1)}..${f.modelB.slopeHi.toFixed(1)})` : 'B: null';
+  console.log(`  ${domain}: ${a} | ${b}`);
+}
+
 // ── Write output ──
 
 const appData = {
@@ -313,6 +608,7 @@ const appData = {
   scatter: scatterMap,
   grid: gridMap,
   perHour: perHourMap,
+  trends,
   meta: {
     totalStudies: allStudies.length,
     generatedAt: new Date().toISOString(),

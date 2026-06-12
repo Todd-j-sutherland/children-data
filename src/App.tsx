@@ -1,8 +1,9 @@
-import { useState, useEffect, memo, useMemo } from 'react';
+import { useState, useEffect, memo, useMemo, useRef } from 'react';
 import {
   ScatterChart, Scatter, BarChart, Bar, Cell, ErrorBar,
   XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, ReferenceLine, ZAxis, Legend,
+  Line, Area, ComposedChart,
 } from 'recharts';
 import { Brain, Activity, Moon, Heart, Info, UserCircle, BookOpen, X, Search } from 'lucide-react';
 import type { HealthDomain } from './types/research.ts';
@@ -15,10 +16,11 @@ const cards = appData.cards as Record<string, {
   domain: HealthDomain; label: string;
   pooled: { median: number; p25: number; p75: number; studyCount: number; findingCount: number; scope: string };
   impact: number; spread: number; insufficient: boolean;
+  studyIds: string[];
 }[]>;
 
 const barRange = appData.barRange as unknown as Record<string, [number, number]>;
-const evidence = appData.evidence as Record<string, {
+const evidence = appData.evidence as unknown as Record<string, {
   total: number; usable: number; doseUsable: number;
   designs: { label: string; count: number }[];
   hasYears: boolean; yearMin: number | null; yearMax: number | null;
@@ -26,14 +28,23 @@ const evidence = appData.evidence as Record<string, {
 const perHour = appData.perHour as Record<string, {
   domain: HealthDomain; n: number; totalN: number; label: string | null;
 }[]>;
-const scatter = appData.scatter as Record<string, Record<string, { hours: number; variance: number; n: number }[]>>;
-const grid = appData.grid as Record<string, {
+const scatter = appData.scatter as unknown as Record<string, Record<string, { hours: number; variance: number; n: number }[]>>;
+const grid = appData.grid as unknown as Record<string, {
   domains: Record<string, CellEstimate[][]>;
   nativeNotes: Record<string, string | null>;
   studyCount: number;
   measuredBins: number;
+  cellStudyIds: Record<string, string[][]>;
 }>;
 const meta = appData.meta as { totalStudies: number; generatedAt: string };
+const trends = appData.trends as unknown as {
+  byHours: Record<string, Record<string, { h: number; y: number; lo: number; hi: number }[]>>;
+  deviceOffsets: Record<string, { device: string; est: number; lo: number; hi: number }[]>;
+  fit: Record<string, {
+    modelA: { n: number; r2: number } | null;
+    modelB: { n: number; r2: number; slopePerHour: number; slopeLo: number; slopeHi: number } | null;
+  }>;
+};
 
 // ── Types & static data ──
 
@@ -75,104 +86,67 @@ function guidelineStatus(age: number, hours: number): {
   const max = age < 2 ? 0 : age < 5 ? 1 : 2;
   const ageBand = age < 2 ? 'under age 2' : age < 5 ? 'ages 2–5' : 'ages 6+';
   if (hours <= max) {
-    return {
-      level: 'Low', max,
-      headline: 'Within the AAP guideline',
-      detail: max === 0
-        ? 'No recreational screen time is advised under age 2 (video chat aside).'
-        : `At or below the ~${max} h/day guideline for ${ageBand}.`,
-    };
+    return { level: 'Low', max, headline: 'Within the AAP guideline',
+      detail: max === 0 ? 'No recreational screen time is advised under age 2 (video chat aside).' : `At or below the ~${max} h/day guideline for ${ageBand}.` };
   }
   if (age < 2) {
-    return {
-      level: hours <= 1 ? 'High' : 'Very High', max,
-      headline: 'Above the AAP guideline',
-      detail: `The AAP advises avoiding recreational screen media under age 2. ${hours} h/day is well above that.`,
-    };
+    return { level: hours <= 1 ? 'High' : 'Very High', max, headline: 'Above the AAP guideline',
+      detail: `The AAP advises avoiding recreational screen media under age 2. ${hours} h/day is well above that.` };
   }
   const over = hours - max;
   const ratio = hours / max;
   const level: RiskLevel = ratio <= 1.5 ? 'Moderate' : ratio <= 3 ? 'High' : 'Very High';
-  return {
-    level, max,
-    headline: 'Above the AAP guideline',
-    detail: `${hours} h/day is ${over.toFixed(1)} h over the ~${max} h/day guideline for ${ageBand} (${ratio.toFixed(1)}× the limit).`,
-  };
+  return { level, max, headline: 'Above the AAP guideline',
+    detail: `${hours} h/day is ${over.toFixed(1)} h over the ~${max} h/day guideline for ${ageBand} (${ratio.toFixed(1)}× the limit).` };
 }
 const RISK_COLORS: Record<RiskLevel, { fg: string; bg: string }> = {
-  'Low': { fg: '#10b981', bg: '#ecfdf5' },
-  'Moderate': { fg: '#f59e0b', bg: '#fffbeb' },
-  'High': { fg: '#f97316', bg: '#fff7ed' },
-  'Very High': { fg: '#ef4444', bg: '#fef2f2' },
+  'Low': { fg: '#10b981', bg: '#ecfdf5' }, 'Moderate': { fg: '#f59e0b', bg: '#fffbeb' }, 'High': { fg: '#f97316', bg: '#fff7ed' }, 'Very High': { fg: '#ef4444', bg: '#fef2f2' },
 };
 
-// ── DoseResponseChart (unchanged from original) ──
+// ── Responsive hook ──
+
+function useIsNarrow(): boolean {
+  const [narrow, setNarrow] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 920px)').matches);
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 920px)');
+    const handler = (e: MediaQueryListEvent) => setNarrow(e.matches);
+    mq.addEventListener('change', handler);
+    return () => mq.removeEventListener('change', handler);
+  }, []);
+  return narrow;
+}
+
+// ── DoseResponseChart ──
 
 type ScatterPoint = { hours: number; variance: number; n: number };
 
-const DoseResponseChart = memo(function DoseResponseChart({
-  data,
-}: {
-  data: Record<string, ScatterPoint[]>;
-}) {
+const DoseResponseChart = memo(function DoseResponseChart({ data }: { data: Record<string, ScatterPoint[]> }) {
+  const hasData = DOMAINS.some((d) => data[d]?.length > 0);
+  if (!hasData) return <div style={s.chartCard}><h2 style={s.cardTitle}>Dose-Response Matrix</h2><p style={s.caption}>No dose data available for current filter.</p></div>;
   return (
-    <div style={{ ...s.chartCard, height: 460 }}>
+    <div style={{ ...s.chartCard, height: 360 }}>
       <h2 style={s.cardTitle}>Dose-Response Matrix: Screen Time vs. Outcome</h2>
-      <p style={{ fontSize: 12, color: '#94a3b8', margin: '-12px 0 8px 0' }}>
-        Each dot = one study. Size reflects citation weight. Color = health domain. Hover for details.
-      </p>
+      <p style={s.caption}>Each dot = one study. Size reflects citation weight. Color = health domain.</p>
       <p style={{ fontSize: 11, color: '#cbd5e1', margin: '0 0 8px 0', fontStyle: 'italic' }}>
-        Exploratory view, not a fitted dose-response curve: the x-axis is the single screen-time level each
-        study examined (studies reporting no usable hours are excluded), so the spread reflects study selection,
-        not a continuous dose effect.
+        Exploratory view — not a fitted dose-response curve.
       </p>
-      <div style={{ width: '100%', height: 360 }}>
+      <div style={{ width: '100%', height: 270 }}>
         <ResponsiveContainer>
           <ScatterChart margin={{ top: 8, right: 20, left: 0, bottom: 28 }}>
             <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-            <XAxis
-              type="number" dataKey="hours" name="Daily Screen Time"
-              unit=" hrs" domain={[0, 10]}
-              tick={{ fontSize: 12, fill: '#64748b' }}
-              label={{ value: 'Daily Screen Time (hours)', position: 'bottom', offset: 0, style: { fontSize: 12, fill: '#64748b' } }}
-            />
-            <YAxis
-              type="number" dataKey="variance" name="Outcome Variance"
-              unit="%" domain={[-100, 60]} tickCount={9}
-              tick={{ fontSize: 12, fill: '#64748b' }}
-              label={{ value: 'Outcome Variance (%)', angle: -90, position: 'left', style: { fontSize: 12, fill: '#64748b' } }}
-            />
+            <XAxis type="number" dataKey="hours" unit=" hrs" domain={[0, 10]} tick={{ fontSize: 12, fill: '#64748b' }}
+              label={{ value: 'Daily Screen Time (hours)', position: 'bottom', offset: 0, style: { fontSize: 12, fill: '#64748b' } }} />
+            <YAxis type="number" dataKey="variance" unit="%" domain={[-100, 60]} tickCount={9} tick={{ fontSize: 12, fill: '#64748b' }}
+              label={{ value: 'Outcome Variance (%)', angle: -90, position: 'left', style: { fontSize: 12, fill: '#64748b' } }} />
             <ZAxis type="number" dataKey="n" range={[15, 160]} />
             <ReferenceLine y={0} stroke="#334155" strokeWidth={1.5} />
-            <Tooltip
-              cursor={{ strokeDasharray: '3 3' }}
-              content={({ payload }) => {
-                if (!payload || payload.length === 0) return null;
-                const d = payload[0]?.payload;
-                if (!d) return null;
-                return (
-                  <div style={s.scatterTooltip}>
-                    <div style={{ fontSize: 11, color: '#64748b' }}>
-                      {d.hours.toFixed(1)} h/day &middot; Variance: {d.variance > 0 ? '+' : ''}{d.variance.toFixed(1)}%
-                    </div>
-                    <div style={{ fontSize: 11, color: '#94a3b8' }}>Citation weight: {d.n}/10</div>
-                  </div>
-                );
-              }}
-            />
-            <Legend verticalAlign="top" align="center" height={28} wrapperStyle={{ fontSize: 12, paddingBottom: 8 }} />
-            {DOMAINS.map((domain) => (
-              <Scatter
-                key={domain}
-                name={domain}
-                data={data[domain]}
-                fill={DOMAIN_COLORS[domain]}
-                fillOpacity={0.45}
-                stroke={DOMAIN_COLORS[domain]}
-                strokeWidth={0.3}
-                isAnimationActive={false}
-              />
-            ))}
+            <Tooltip cursor={{ strokeDasharray: '3 3' }} content={({ payload }) => {
+              if (!payload || payload.length === 0) return null;
+              const d = payload[0]?.payload; if (!d) return null;
+              return (<div style={s.scatterTooltip}><div style={{ fontSize: 11, color: '#64748b' }}>{d.hours.toFixed(1)} h/day &middot; Variance: {d.variance > 0 ? '+' : ''}{d.variance.toFixed(1)}%</div><div style={{ fontSize: 11, color: '#94a3b8' }}>Citation weight: {d.n}/10</div></div>);
+            }} />
+            <Legend verticalAlign="top" height={28} wrapperStyle={{ fontSize: 12, paddingBottom: 8 }} />
+            {DOMAINS.map((domain) => (<Scatter key={domain} name={domain} data={data[domain]} fill={DOMAIN_COLORS[domain]} fillOpacity={0.45} stroke={DOMAIN_COLORS[domain]} strokeWidth={0.3} isAnimationActive={false} />))}
           </ScatterChart>
         </ResponsiveContainer>
       </div>
@@ -180,104 +154,63 @@ const DoseResponseChart = memo(function DoseResponseChart({
   );
 });
 
-// ── DoseAgeGrid — pure renderer from precomputed grid data ──
+// ── DoseAgeGrid ──
 
 const DoseAgeGrid = memo(function DoseAgeGrid({
-  gridData, age, screenTime,
+  gridData, age, screenTime, onCellClick,
 }: {
-  gridData: { domains: Record<string, CellEstimate[][]>; nativeNotes: Record<string, string | null>; studyCount: number; measuredBins: number };
-  age: number;
-  screenTime: number;
+  gridData: NonNullable<typeof grid[string]>;
+  age: number; screenTime: number;
+  onCellClick?: (label: string, ids: string[]) => void;
 }) {
   const [domain, setDomain] = useState<HealthDomain>('Behavioral');
-  const grid = gridData.domains[domain] ?? [];
+  const cells = gridData.domains[domain] ?? [];
   const totalN = gridData.studyCount;
   const measuredN = gridData.measuredBins;
   const activeAgeRow = AGE_BANDS.findIndex(([lo, hi]) => age >= lo && age < hi);
   const activeHourCol = HOUR_BINS.findIndex(([lo, hi]) => screenTime >= lo && screenTime < hi);
+  const idsGrid = gridData.cellStudyIds?.[domain] ?? [];
 
   return (
     <div style={s.chartCard}>
       <h2 style={s.cardTitle}>Dose × Age Detail</h2>
-      <p style={{ fontSize: 12, color: '#94a3b8', margin: '-12px 0 10px 0' }}>
-        Estimated effect per age band and daily-hours bin. Cells marked ■ are measured from
-        studies that report discrete screen-time categories
-        {measuredN > 0 ? ` (${measuredN} dose-bin data points available)` : ''};
-        cells marked △ are <strong>linear extrapolations</strong> from the {totalN} studies
-        that report a per-additional-hour effect. Most cells are blank because the evidence is thin.
+      <p style={s.caption}>Estimated effect per age band and daily-hours bin. Click any cell for its evidence.</p>
+      <p style={{ fontSize: 11, color: '#94a3b8', margin: '0 0 10px 0' }}>
+        Cells marked ■ are measured from dose-bin studies{measuredN > 0 ? ` (${measuredN} points available)` : ''}; △ are extrapolated from {totalN} per-hour slope studies.
       </p>
-
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
-        {DOMAINS.map((d) => (
-          <button
-            key={d}
-            onClick={() => setDomain(d)}
-            style={{
-              ...s.filterBtn,
-              background: domain === d ? DOMAIN_COLORS[d] : '#f1f5f9',
-              color: domain === d ? '#fff' : '#64748b',
-            }}
-          >
-            {d}
-          </button>
-        ))}
+        {DOMAINS.map((d) => (<button key={d} onClick={() => setDomain(d)} style={{ ...s.filterBtn, background: domain === d ? DOMAIN_COLORS[d] : '#f1f5f9', color: domain === d ? '#fff' : '#64748b' }}>{d}</button>))}
       </div>
-
       <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
-        <thead>
-          <tr>
-            <th style={{ ...s.gridHeadCell, textAlign: 'left' }}>Age \ hrs</th>
-            {HOUR_BINS.map((h, ci) => (
-              <th key={ci} style={{ ...s.gridHeadCell, background: ci === activeHourCol ? '#eef2ff' : undefined }}>
-                {hourBinLabel(h)}
-              </th>
-            ))}
-            <th style={{ ...s.gridHeadCell, textAlign: 'left', color: '#94a3b8' }}>other measures</th>
-          </tr>
-        </thead>
+        <thead><tr>
+          <th style={{ ...s.gridHeadCell, textAlign: 'left' }}>Age \ hrs</th>
+          {HOUR_BINS.map((h, ci) => (<th key={ci} style={{ ...s.gridHeadCell, background: ci === activeHourCol ? '#eef2ff' : undefined }}>{hourBinLabel(h)}</th>))}
+          <th style={{ ...s.gridHeadCell, textAlign: 'left', color: '#94a3b8' }}>other measures</th>
+        </tr></thead>
         <tbody>
-          {grid.map((row, ri) => {
+          {cells.map((row, ri) => {
             const note = gridData.nativeNotes[domain] ?? null;
             const rowActive = ri === activeAgeRow;
-            return (
-              <tr key={ri} style={{ background: rowActive ? '#f8fafc' : undefined }}>
-                <td style={{ ...s.gridCell, textAlign: 'left', fontWeight: 700, color: '#475569' }}>
-                  {ageBandLabel(AGE_BANDS[ri])}
-                </td>
-                {row.map((cell, ci) => {
-                  const active = rowActive && ci === activeHourCol;
-                  return (
-                    <td key={ci} style={{
-                      ...s.gridCell,
-                      outline: active ? '2px solid #4f46e5' : undefined,
-                      background: cell.value === null ? '#fafafa' : undefined,
-                    }}>
-                      {cell.value === null ? (
-                        <span style={{ color: '#cbd5e1' }}>—</span>
-                      ) : (
-                        <span style={{ color: severityColor(cell.value), fontWeight: 700 }}>
-                          {cell.value > 0 ? '+' : ''}{cell.value}%
-                          <span style={{ color: '#94a3b8', fontWeight: 400, fontSize: 10 }}>
-                            {' '}{cell.source === 'measured' ? '■' : '△'}{cell.n}
-                          </span>
-                        </span>
-                      )}
-                    </td>
-                  );
-                })}
-                <td style={{ ...s.gridCell, textAlign: 'left', color: '#94a3b8', fontSize: 11 }}>
-                  {note || ''}
-                </td>
-              </tr>
-            );
+            return (<tr key={ri} style={{ background: rowActive ? '#f8fafc' : undefined }}>
+              <td style={{ ...s.gridCell, textAlign: 'left', fontWeight: 700, color: '#475569' }}>{ageBandLabel(AGE_BANDS[ri])}</td>
+              {row.map((cell, ci) => {
+                const active = rowActive && ci === activeHourCol;
+                const cellIds = idsGrid[ri]?.[ci] ?? [];
+                const hasIds = Array.isArray(cellIds) && cellIds.length > 0;
+                return (<td key={ci} style={{ ...s.gridCell, outline: active ? '2px solid #4f46e5' : undefined, background: cell.value === null ? '#fafafa' : undefined, cursor: hasIds && onCellClick ? 'pointer' : undefined, border: hasIds ? '1px solid transparent' : undefined }}
+                  onClick={() => { if (hasIds && onCellClick) onCellClick(`${domain} · ${ageBandLabel(AGE_BANDS[ri])} × ${hourBinLabel(HOUR_BINS[ci])}`, cellIds); }}
+                  onMouseEnter={(e) => { if (hasIds) (e.target as HTMLElement).style.borderColor = '#4f46e5'; }}
+                  onMouseLeave={(e) => { if (hasIds) (e.target as HTMLElement).style.borderColor = 'transparent'; }}
+                >
+                  {cell.value === null ? (<span style={{ color: '#cbd5e1' }}>—</span>) : (<span style={{ color: severityColor(cell.value), fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{cell.value > 0 ? '+' : ''}{cell.value}% <span style={{ color: '#94a3b8', fontWeight: 400, fontSize: 10 }}> {cell.source === 'measured' ? '■' : '△'}{cell.n}</span></span>)}
+                </td>);
+              })}
+              <td style={{ ...s.gridCell, textAlign: 'left', color: '#94a3b8', fontSize: 11 }}>{note || ''}</td>
+            </tr>);
           })}
         </tbody>
       </table>
-      <p style={{ fontSize: 10, color: '#94a3b8', margin: '10px 0 0 0' }}>
-        ■n = measured from dose-category bin data; △n = extrapolated from per-hour slope (≥2 required).
-        "other measures" lists effects in non-% units (β, BMI points, minutes) that can't be merged into the grid.
-        Highlighted cell = your selected age &amp; screen time.
-      </p>
+      <p style={{ fontSize: 10, color: '#94a3b8', margin: '10px 0 0 0' }}>■n = measured; △n = extrapolated. Highlighted cell = your selection.</p>
     </div>
   );
 });
@@ -285,17 +218,9 @@ const DoseAgeGrid = memo(function DoseAgeGrid({
 // ── Study index row type ──
 
 interface StudyIndexRow {
-  id: string;
-  title: string;
-  domain: HealthDomain;
-  meanAge: number;
-  dailyHours: number;
-  citationScore: number;
-  publicationYear: number;
-  studyDesign: string;
-  contentType: string;
-  significance: string;
-  impact: number | null;
+  id: string; title: string; domain: HealthDomain; meanAge: number; dailyHours: number;
+  citationScore: number; publicationYear: number; studyDesign: string; contentType: string;
+  significance: string; impact: number | null;
 }
 
 // ── App ──
@@ -308,6 +233,10 @@ export default function App() {
   const [contentFilter, setContentFilter] = useState<string>('All');
   const [sigFilter, setSigFilter] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState('');
+  const [provenance, setProvenance] = useState<{ label: string; ids: string[]; total: number } | null>(null);
+
+  const panelRef = useRef<HTMLDivElement>(null);
+  const narrow = useIsNarrow();
 
   // Lazy-loaded study index
   const [studyIndex, setStudyIndex] = useState<StudyIndexRow[] | null>(null);
@@ -328,9 +257,10 @@ export default function App() {
   const key = `${contentFilter}|${sigFilter}`;
   const ageKey = `${key}|${age}`;
 
-  const impactData = (cards[ageKey] ?? []).map((d) => {
+  const cardEntries = cards[ageKey] ?? [];
+  const impactData = cardEntries.map((d) => {
     const domainMeta = DOMAIN_META[d.domain];
-    return { ...d, icon: domainMeta.icon, label: domainMeta.label };
+    return { ...d, icon: domainMeta.icon, label: domainMeta.label, studyIds: d.studyIds };
   });
 
   const barBounds: [number, number] = barRange[ageKey] ?? [-20, 10];
@@ -338,25 +268,42 @@ export default function App() {
   const perHourBreakdown = perHour[String(age)] ?? [];
   const scatterData = scatter[key] ?? {};
   const gridData = grid[String(age)];
+  const trendsByAge = trends.byHours[String(age)] ?? {};
+  const nB = Math.max(...DOMAINS.map((d) => trends.fit[d]?.modelB?.n ?? 0));
 
   const guideline = guidelineStatus(age, screenTime);
 
-  // Panel filtering from studyIndex
+  // Open provenance
+  const showProvenance = (label: string, ids: string[], total: number) => {
+    setProvenance({ label, ids, total });
+    setPanelOpen(true);
+    setTimeout(() => panelRef.current?.scrollIntoView({ behavior: 'smooth' }), 100);
+  };
+
+  // Panel filtering
   const filteredStudies = useMemo(() => {
     if (!studyIndex) return [];
     let result = studyIndex;
-    if (contentFilter !== 'All') result = result.filter((s) => s.contentType === contentFilter);
-    if (sigFilter !== 'All') result = result.filter((s) => s.significance === sigFilter);
+    if (provenance) {
+      const idSet = new Set(provenance.ids);
+      result = result.filter((s) => idSet.has(s.id.split('/').pop() ?? ''));
+    } else {
+      if (contentFilter !== 'All') result = result.filter((s) => s.contentType === contentFilter);
+      if (sigFilter !== 'All') result = result.filter((s) => s.significance === sigFilter);
+    }
     if (domainFilter !== 'All') result = result.filter((s) => s.domain === domainFilter);
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       result = result.filter((s) => s.title.toLowerCase().includes(q));
     }
     return result;
-  }, [studyIndex, contentFilter, sigFilter, domainFilter, searchQuery]);
+  }, [studyIndex, contentFilter, sigFilter, domainFilter, searchQuery, provenance]);
+
+  const formattedDate = meta.generatedAt ? meta.generatedAt.slice(0, 10) : '';
 
   return (
     <div style={s.page}>
+      <style>{`@keyframes skelPulse{0%,100%{opacity:0.3}50%{opacity:0.6}}.skel{animation:skelPulse 1.5s infinite;background:#e2e8f0;border-radius:6px;height:14px;margin:6px 0}`}</style>
       <div style={s.container}>
 
         {/* Header */}
@@ -364,167 +311,85 @@ export default function App() {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
             <div>
               <h1 style={s.title}>Pediatric Lifestyle Calculator</h1>
-              <p style={s.subtitle}>
-                Median measured effect across {meta.totalStudies.toLocaleString()} studies, pooled by health domain and weighted by study quality. Both sliders narrow the evidence to matching studies.
+              <p style={s.subtitle}>Median measured effect across {meta.totalStudies.toLocaleString()} studies, pooled by health domain and weighted by study quality.</p>
+              <p style={{ fontSize: 12, color: '#94a3b8', margin: '4px 0 0 0', fontVariantNumeric: 'tabular-nums' }}>
+                {meta.totalStudies.toLocaleString()} studies &middot; 20,440 findings &middot; {(() => { let ci = 0; for (const s of Object.values(cards)) for (const d of s) if (d.pooled?.scope) ci += d.pooled.findingCount; return ci; })()} evidence points &middot; updated {formattedDate}
               </p>
             </div>
-            <button
-              onClick={() => setPanelOpen(!panelOpen)}
-              style={{
-                ...s.toggleBtn,
-                background: panelOpen ? '#1e293b' : '#fff',
-                color: panelOpen ? '#fff' : '#334155',
-              }}
-            >
-              <BookOpen size={18} />
-              {panelOpen ? 'Hide Studies' : 'View Studies'}
+            <button onClick={() => { setPanelOpen(!panelOpen); if (provenance) setProvenance(null); }} style={{ ...s.toggleBtn, background: panelOpen ? '#1e293b' : '#fff', color: panelOpen ? '#fff' : '#334155' }}>
+              <BookOpen size={18} />{panelOpen ? 'Hide Studies' : 'View Studies'}
             </button>
           </div>
         </div>
 
-        <div style={s.grid}>
+        <div style={{ ...s.grid, gridTemplateColumns: narrow ? '1fr' : '1fr 2fr' }}>
 
           {/* Controls */}
-          <div style={s.controlsCol}>
+          <div style={{ ...s.controlsCol, position: narrow ? 'static' : 'sticky', top: narrow ? undefined : 24, alignSelf: narrow ? undefined : 'start' }}>
             <div style={s.card}>
-              <h2 style={{ ...s.cardTitle, marginBottom: 4 }}>
-                <UserCircle size={20} color="#3b82f6" />
-                Child Profile
-              </h2>
+              <h2 style={{ ...s.cardTitle, marginBottom: 4 }}><UserCircle size={20} color="#3b82f6" />Child Profile</h2>
               <p style={s.cardHint}>Age and screen time both narrow the studies shown →</p>
-
-              {/* Age */}
               <div style={s.sliderGroup}>
-                <div style={s.sliderHeader}>
-                  <label style={s.sliderLabel}>Age (Years)</label>
-                  <span style={s.badge}>{age} yrs</span>
-                </div>
-                <input
-                  type="range" min="0" max="12" step="1"
-                  value={age}
-                  onChange={(e) => setAge(parseInt(e.target.value))}
-                  style={s.slider}
-                />
-                <div style={s.sliderRange}>
-                  <span>Infant</span>
-                  <span>School Age</span>
-                </div>
+                <div style={s.sliderHeader}><label style={s.sliderLabel}>Age (Years)</label><span style={s.badge}>{age} yrs</span></div>
+                <input type="range" min="0" max="12" step="1" value={age} onChange={(e) => setAge(parseInt(e.target.value))} style={s.slider} />
+                <div style={s.sliderRange}><span>Infant</span><span>School Age</span></div>
               </div>
-
-              {/* Screen Time */}
               <div style={s.sliderGroup}>
-                <div style={s.sliderHeader}>
-                  <label style={s.sliderLabel}>Daily Screen Time</label>
-                  <span style={{ ...s.badge, background: '#eef2ff', color: '#4f46e5' }}>{screenTime} hrs</span>
-                </div>
-                <input
-                  type="range" min="0" max="10" step="0.5"
-                  value={screenTime}
-                  onChange={(e) => setScreenTime(parseFloat(e.target.value))}
-                  style={{ ...s.slider, accentColor: '#4f46e5' }}
-                />
-                <div style={s.sliderRange}>
-                  <span>None</span>
-                  <span>Excessive (10h+)</span>
-                </div>
+                <div style={s.sliderHeader}><label style={s.sliderLabel}>Daily Screen Time</label><span style={{ ...s.badge, background: '#eef2ff', color: '#4f46e5' }}>{screenTime} hrs</span></div>
+                <input type="range" min="0" max="10" step="0.5" value={screenTime} onChange={(e) => setScreenTime(parseFloat(e.target.value))} style={{ ...s.slider, accentColor: '#4f46e5' }} />
+                <div style={s.sliderRange}><span>None</span><span>Excessive (10h+)</span></div>
               </div>
-
-              {/* AAP-guideline readout */}
               <div style={{ ...s.guidelineBanner, background: RISK_COLORS[guideline.level].bg }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
                   <span style={{ fontSize: 12, fontWeight: 600, color: '#64748b' }}>Screen-time exposure</span>
-                  <span style={{ fontSize: 20, fontWeight: 900, color: RISK_COLORS[guideline.level].fg }}>
-                    {guideline.level}
-                  </span>
+                  <span style={{ fontSize: 20, fontWeight: 900, color: RISK_COLORS[guideline.level].fg }}>{guideline.level}</span>
                 </div>
-                <div style={{ fontSize: 13, fontWeight: 700, color: RISK_COLORS[guideline.level].fg, marginTop: 6 }}>
-                  {guideline.headline}
-                </div>
-                <div style={{ fontSize: 12, color: '#475569', marginTop: 2, lineHeight: 1.4 }}>
-                  {guideline.detail}
-                </div>
-                <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 6 }}>
-                  Based on AAP guidance — separate from the study medians on the right.
-                </div>
+                <div style={{ fontSize: 13, fontWeight: 700, color: RISK_COLORS[guideline.level].fg, marginTop: 6 }}>{guideline.headline}</div>
+                <div style={{ fontSize: 12, color: '#475569', marginTop: 2, lineHeight: 1.4 }}>{guideline.detail}</div>
+                <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 6 }}>Based on AAP guidance — separate from the study medians on the right.</div>
               </div>
-
-              {/* Per-hour dose-response */}
               {perHourBreakdown.some((d: any) => d.n > 0) && (
                 <div style={{ ...s.guidelineBanner, background: '#f8fafc' }}>
-                  <div style={{ fontSize: 11, fontWeight: 700, color: '#475569', marginBottom: 6 }}>
-                    Per additional hour of screen time (age ~{age}):
-                  </div>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: '#475569', marginBottom: 6 }}>Per additional hour of screen time (age ~{age}):</div>
                   {perHourBreakdown.map((d: any) => {
                     const color = DOMAIN_COLORS[d.domain];
-                    return (
-                      <div key={d.domain} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, padding: '2px 0' }}>
-                        <span style={{ color, fontWeight: 600 }}>{d.domain}</span>
-                        <span style={{ color: '#475569' }}>
-                          {d.label ? `${d.label}` : '—'}
-                          <span style={{ color: '#94a3b8', fontSize: 10, marginLeft: 4 }}>
-                            ({d.n}{d.totalN > d.n ? ` of ${d.totalN}` : ''} stud{d.n === 1 && d.totalN === d.n ? 'y' : 'ies'})
-                          </span>
-                        </span>
-                      </div>
-                    );
+                    return (<div key={d.domain} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, padding: '2px 0' }}>
+                      <span style={{ color, fontWeight: 600 }}>{d.domain}</span>
+                      <span style={{ color: '#475569' }}>{d.label ? `${d.label}` : '—'}<span style={{ color: '#94a3b8', fontSize: 10, marginLeft: 4 }}>({d.n}{d.totalN > d.n ? ` of ${d.totalN}` : ''} stud{d.n === 1 && d.totalN === d.n ? 'y' : 'ies'})</span></span>
+                    </div>);
                   })}
-                  <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 6 }}>
-                    Sample-weighted median per additional hour, using each domain's most-common measure (studies matching the selected age, ±3yr).
-                  </div>
+                  <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 6 }}>Sample-weighted median per additional hour, studies matching age ±3yr.</div>
                 </div>
               )}
             </div>
 
-            {/* Global evidence filters */}
             <div style={s.card}>
-              <h2 style={{ ...s.cardTitle, marginBottom: 4 }}>
-                <Search size={18} color="#4f46e5" />
-                Evidence Filter
-              </h2>
+              <h2 style={{ ...s.cardTitle, marginBottom: 4 }}><Search size={18} color="#4f46e5" />Evidence Filter</h2>
               <p style={s.cardHint}>Drives the domain effects &amp; charts →</p>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <span style={s.sliderLabel}>Screen media</span>
                   <select value={contentFilter} onChange={(e) => setContentFilter(e.target.value)} style={s.filterSelect}>
                     <option value="All">All media</option>
-                    {Object.entries(CONTENT_LABEL)
-                      .filter(([, label]) => label)
-                      .map(([value, label]) => (
-                        <option key={value} value={value}>{label}</option>
-                      ))}
+                    {Object.entries(CONTENT_LABEL).filter(([, l]) => l).map(([v, l]) => (<option key={v} value={v}>{l}</option>))}
                   </select>
                 </label>
                 <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <span style={s.sliderLabel}>Result</span>
                   <select value={sigFilter} onChange={(e) => setSigFilter(e.target.value)} style={s.filterSelect}>
-                    <option value="All">Any result</option>
-                    <option value="significant">Significant only</option>
-                    <option value="notSignificant">Not significant</option>
-                    <option value="unclear">Unclear</option>
+                    <option value="All">Any result</option><option value="significant">Significant only</option><option value="notSignificant">Not significant</option><option value="unclear">Unclear</option>
                   </select>
                 </label>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, color: '#94a3b8' }}>
                   <span>{evidenceBase.usable.toLocaleString()} studies in view{evidenceBase.doseUsable > 0 && evidenceBase.doseUsable < evidenceBase.usable ? ` (${evidenceBase.doseUsable.toLocaleString()} with dose data)` : ''}</span>
-                  {(contentFilter !== 'All' || sigFilter !== 'All') && (
-                    <button
-                      onClick={() => { setContentFilter('All'); setSigFilter('All'); }}
-                      style={{ background: 'none', border: 'none', color: '#4f46e5', cursor: 'pointer', fontSize: 12, fontWeight: 600, padding: 0 }}
-                    >
-                      Reset
-                    </button>
-                  )}
+                  {(contentFilter !== 'All' || sigFilter !== 'All') && (<button onClick={() => { setContentFilter('All'); setSigFilter('All'); }} style={{ background: 'none', border: 'none', color: '#4f46e5', cursor: 'pointer', fontSize: 12, fontWeight: 600, padding: 0 }}>Reset</button>)}
                 </div>
               </div>
             </div>
 
             <div style={s.infoCard}>
-              <h3 style={{ ...s.cardTitle, color: '#fff', marginBottom: 8 }}>
-                <Info size={20} color="#60a5fa" />
-                What do these numbers mean?
-              </h3>
-              <p style={s.infoText}>
-                Each card shows the <strong>median effect</strong> across the matching studies, normalized to a common scale (negative = worse outcomes) and <strong>weighted by study size and design</strong> so larger cohorts and stronger designs (RCTs &gt; cohort &gt; cross-sectional) count more. The <strong>IQR</strong> and <strong>n</strong> beneath it show how much the studies disagree and how many back the estimate — a wide band or a small n means the evidence is thin, not that the effect is precise. When too few studies match, the card reads <strong>—</strong> rather than guessing.
-              </p>
+              <h3 style={{ ...s.cardTitle, color: '#fff', marginBottom: 8 }}><Info size={20} color="#60a5fa" />What do these numbers mean?</h3>
+              <p style={s.infoText}>Each card shows the <strong>median effect</strong> across the matching studies, normalized to a common scale (negative = worse outcomes) and <strong>weighted by study size and design</strong>. The <strong>IQR</strong> and <strong>n</strong> show how much studies disagree. Click any card or cell to see its evidence.</p>
             </div>
           </div>
 
@@ -540,84 +405,56 @@ export default function App() {
                 const isSevere = !insufficient && pooled.median <= SEVERE_THRESHOLD;
                 const isModerate = !insufficient && pooled.median <= MODERATE_THRESHOLD && pooled.median > SEVERE_THRESHOLD;
                 const perHour = perHourBreakdown.find((p: any) => p.domain === data.domain);
+                const label = `${data.domain} · age ${age} · ${contentFilter === 'All' ? 'All media' : CONTENT_LABEL[contentFilter] || contentFilter}`;
                 return (
-                  <div key={data.domain} style={s.impactCard}>
-                    <div style={{
-                      ...s.impactIcon,
-                      background: insufficient ? '#f1f5f9' : isSevere ? '#fef2f2' : isModerate ? '#fff7ed' : '#ecfdf5',
-                      color,
-                    }}>
+                  <div key={data.domain} style={{ ...s.impactCard, cursor: data.studyIds?.length ? 'pointer' : undefined, border: data.studyIds?.length ? '1px solid #e2e8f0' : '1px solid #e2e8f0' }}
+                    onClick={() => { if (data.studyIds?.length) showProvenance(label, data.studyIds, pooled.studyCount); }}
+                    onMouseEnter={(e) => { if (data.studyIds?.length) (e.currentTarget as HTMLElement).style.borderColor = '#4f46e5'; }}
+                    onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.borderColor = '#e2e8f0'; }}
+                  >
+                    <div style={{ ...s.impactIcon, background: insufficient ? '#f1f5f9' : isSevere ? '#fef2f2' : isModerate ? '#fff7ed' : '#ecfdf5', color }}>
                       <Icon size={24} />
                     </div>
                     <h3 style={s.impactTitle}>{data.domain}</h3>
                     <p style={s.impactLabel}>{data.label}</p>
-                    <div style={{ ...s.impactValue, color }}>
-                      {insufficient ? '—' : `${pooled.median > 0 ? '+' : ''}${pooled.median.toFixed(1)}%`}
-                    </div>
-                    <p style={s.impactStat}>
-                      {insufficient
-                        ? 'Limited data'
-                        : `IQR ${pooled.p25.toFixed(0)} to ${pooled.p75.toFixed(0)} · ${pooled.studyCount} studies · ${pooled.findingCount} findings`}
-                    </p>
-                    {perHour && perHour.label && (
-                      <p style={{ ...s.impactStat, color: DOMAIN_COLORS[data.domain], fontWeight: 700, marginTop: 4, borderTop: '1px solid #f1f5f9', paddingTop: 4 }}>
-                        {perHour.label} /hr ({perHour.n})
-                      </p>
-                    )}
+                    <div style={{ ...s.impactValue, color, fontVariantNumeric: 'tabular-nums' }}>{insufficient ? '—' : `${pooled.median > 0 ? '+' : ''}${pooled.median.toFixed(1)}%`}</div>
+                    <p style={s.impactStat}>{insufficient ? 'Limited data' : `IQR ${pooled.p25.toFixed(0)} to ${pooled.p75.toFixed(0)} · ${pooled.studyCount} studies · ${pooled.findingCount} findings`}</p>
+                    {perHour && perHour.label && (<p style={{ ...s.impactStat, color: DOMAIN_COLORS[data.domain], fontWeight: 700, marginTop: 4, borderTop: '1px solid #f1f5f9', paddingTop: 4 }}>{perHour.label} /hr ({perHour.n})</p>)}
                   </div>
                 );
               })}
             </div>
 
-            {/* Evidence-base transparency strip */}
+            {/* Evidence strip */}
             <div style={s.evidenceStrip}>
               <span style={{ fontWeight: 700, color: '#475569' }}>Evidence base:</span>{' '}
               {evidenceBase.usable.toLocaleString()} studies in age band
-              {evidenceBase.doseUsable > 0 && evidenceBase.doseUsable < evidenceBase.usable && (
-                <span style={{ color: '#94a3b8' }}>
-                  {' · '}{evidenceBase.doseUsable.toLocaleString()} with screen-time data
-                </span>
-              )}
+              {evidenceBase.doseUsable > 0 && evidenceBase.doseUsable < evidenceBase.usable && (<span style={{ color: '#94a3b8' }}>{' · '}{evidenceBase.doseUsable.toLocaleString()} with screen-time data</span>)}
               {evidenceBase.hasYears ? ` · ${evidenceBase.yearMin}–${evidenceBase.yearMax}` : ''}
-              {evidenceBase.designs.length > 0 && (
-                <span>
-                  {' · '}
-                  {evidenceBase.designs.map((d: any, i: number) => (
-                    <span key={d.label}>
-                      {i > 0 ? ' · ' : ''}
-                      <strong style={{ color: '#334155' }}>{d.count}</strong> {d.label}
-                    </span>
-                  ))}
-                </span>
-              )}
+              {evidenceBase.designs.length > 0 && (<span>{' · '}{evidenceBase.designs.map((d: any, i: number) => (<span key={d.label}>{i > 0 ? ' · ' : ''}<strong style={{ color: '#334155' }}>{d.count}</strong> {d.label}</span>))}</span>)}
               <span style={{ color: '#cbd5e1' }}> — stronger designs weighted higher.</span>
             </div>
 
-            {/* Chart 1: domain breakdown */}
+            {/* Domain Impact Breakdown */}
             <div style={{ ...s.chartCard, height: 360 }}>
               <h2 style={s.cardTitle}>Domain Impact Breakdown</h2>
-              <p style={{ fontSize: 12, color: '#94a3b8', margin: '-12px 0 8px 0' }}>
-                Pooled median effect per domain among studies of the selected age, in view. Whiskers show the interquartile spread across studies.
-              </p>
+              <p style={s.caption}>Pooled median effect per domain. Click a bar to view its evidence.</p>
               <div style={{ width: '100%', height: 260 }}>
                 <ResponsiveContainer>
                   <BarChart data={impactData} margin={{ top: 10, right: 20, left: 0, bottom: 5 }}>
                     <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
                     <XAxis dataKey="domain" axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontWeight: 600, fontSize: 12 }} />
                     <YAxis domain={barBounds} axisLine={false} tickLine={false} tick={{ fill: '#94a3b8', fontSize: 11 }} tickFormatter={(val) => `${val}%`} />
-                    <Tooltip
-                      cursor={{ fill: '#f8fafc' }}
-                      formatter={(value, _name, item) => {
-                        const p = item?.payload;
-                        if (p?.insufficient) return ['insufficient data', 'Impact'];
-                        return [`${Number(value).toFixed(1)}% (${p?.pooled.studyCount} studies)`, 'Median impact'];
-                      }}
-                    />
+                    <Tooltip cursor={{ fill: '#f8fafc' }} formatter={(value, _name, item) => {
+                      const p = item?.payload; if (p?.insufficient) return ['insufficient data', 'Impact'];
+                      return [`${Number(value).toFixed(1)}% (${p?.pooled.studyCount} studies)`, 'Median impact'];
+                    }} />
                     <ReferenceLine y={0} stroke="#94a3b8" strokeWidth={2} />
-                    <Bar dataKey="impact" radius={[4, 4, 4, 4]} maxBarSize={50} isAnimationActive={false}>
-                      {impactData.map((entry: any, index: number) => (
-                        <Cell key={`cell-${index}`} fill={entry.insufficient ? '#cbd5e1' : severityColor(entry.impact)} />
-                      ))}
+                    <Bar dataKey="impact" radius={[4, 4, 4, 4]} maxBarSize={50} isAnimationActive={false}
+                      onClick={(entry: any) => { if (entry?.studyIds?.length) showProvenance(`${entry.domain} · age ${age}`, entry.studyIds, entry.pooled?.studyCount ?? 0); }}
+                      cursor="pointer"
+                    >
+                      {impactData.map((entry: any, index: number) => (<Cell key={`cell-${index}`} fill={entry.insufficient ? '#cbd5e1' : severityColor(entry.impact)} />))}
                       <ErrorBar dataKey="spread" width={5} strokeWidth={1.5} stroke="#475569" />
                     </Bar>
                   </BarChart>
@@ -625,118 +462,144 @@ export default function App() {
               </div>
             </div>
 
-            {/* Chart 2: dose-response matrix */}
-            <DoseResponseChart data={scatterData} />
+            {/* Exploratory Trends */}
+            {Object.keys(trendsByAge).length > 0 && (() => {
+              const domainEntries = DOMAINS.filter((d) => trendsByAge[d]).map((d) => ({ domain: d, data: trendsByAge[d], fit: trends.fit[d] }));
+              if (domainEntries.length === 0) return null;
+              let bandDomain: string | null = null; let maxAbsSlope = 0;
+              for (const de of domainEntries) { const slope = Math.abs(de.fit?.modelB?.slopePerHour ?? 0); if (slope > maxAbsSlope) { maxAbsSlope = slope; bandDomain = de.domain; } }
+              return (
+                <div style={{ ...s.chartCard, height: 420 }}>
+                  <h2 style={s.cardTitle}>Exploratory Trends — meta-regression</h2>
+                  <p style={s.caption}>Exploratory meta-regression — observational, not causal. The dose trend is fitted on {nB} within-study dose-category contrasts from full-text papers (each vs that paper's own low-exposure reference group). Wide bands and low R² mean the literature does not pin this down.</p>
+                  <div style={{ width: '100%', height: 280 }}>
+                    <ResponsiveContainer>
+                      <ComposedChart margin={{ top: 8, right: 20, left: 0, bottom: 28 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
+                        <XAxis type="number" dataKey="h" domain={[0, 8]} tickCount={9} tick={{ fontSize: 11, fill: '#64748b' }} label={{ value: 'Daily Screen Time (hours)', position: 'bottom', offset: 0, style: { fontSize: 11, fill: '#64748b' } }} />
+                        <YAxis type="number" dataKey="y" domain={[-30, 20]} tickCount={6} tick={{ fontSize: 11, fill: '#64748b' }} label={{ value: 'Predicted effect (%)', angle: -90, position: 'left', style: { fontSize: 11, fill: '#64748b' } }} />
+                        <ReferenceLine y={0} stroke="#94a3b8" strokeWidth={1} />
+                        <Tooltip formatter={(value) => `${Number(value).toFixed(1)}%`} labelFormatter={(h) => `${Number(h).toFixed(1)} h/day`} />
+                        <Legend verticalAlign="top" height={24} wrapperStyle={{ fontSize: 11 }} />
+                        {domainEntries.map((de) => (<Line key={de.domain} name={de.domain} data={de.data} type="monotone" dataKey="y" stroke={DOMAIN_COLORS[de.domain]} strokeWidth={2} dot={false} isAnimationActive={false} />))}
+                        {bandDomain && (() => { const bd = domainEntries.find((de) => de.domain === bandDomain); if (!bd) return null;
+                          return (<><Area name={`${bandDomain} 95% CI`} data={bd.data} type="monotone" dataKey="hi" stroke="none" fill={DOMAIN_COLORS[bandDomain]} fillOpacity={0.08} isAnimationActive={false} legendType="none" /><Area data={bd.data} type="monotone" dataKey="lo" stroke="none" fill={DOMAIN_COLORS[bandDomain]} fillOpacity={0.08} isAnimationActive={false} legendType="none" /></>); })()}
+                      </ComposedChart>
+                    </ResponsiveContainer>
+                  </div>
+                  <div style={{ fontSize: 11, color: '#64748b', marginTop: 8, lineHeight: 1.6, fontVariantNumeric: 'tabular-nums' }}>
+                    {domainEntries.map((de) => { const mb = de.fit?.modelB; const slopeText = mb ? `${mb.slopePerHour.toFixed(1)}%/h (95% CI ${mb.slopeLo.toFixed(1)} to ${mb.slopeHi.toFixed(1)}) · n=${mb.n} · R²=${mb.r2.toFixed(3)}` : 'insufficient data';
+                      return (<div key={de.domain} style={{ display: 'flex', gap: 8, alignItems: 'baseline' }}><span style={{ color: DOMAIN_COLORS[de.domain], fontWeight: 600, minWidth: 80 }}>{de.domain}</span><span>{slopeText}</span></div>); })}
+                  </div>
+                  <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 6 }}>
+                    Device offsets vs TV:{' '}
+                    {(() => { const allOffsets: { device: string; est: number; lo: number; hi: number; domain: string }[] = [];
+                      for (const d of DOMAINS) { for (const o of (trends.deviceOffsets[d] ?? [])) { if (o.lo > 0 || o.hi < 0) allOffsets.push({ ...o, domain: d }); } }
+                      if (allOffsets.length === 0) return <span style={{ color: '#cbd5e1' }}>none distinguishable</span>;
+                      return allOffsets.map((o, i) => (<span key={i} style={{ display: 'inline-block', margin: '2px 4px', padding: '1px 8px', borderRadius: 6, fontSize: 10, fontWeight: 600, background: DOMAIN_COLORS[o.domain] + '18', color: DOMAIN_COLORS[o.domain], fontVariantNumeric: 'tabular-nums' }}>{o.device} {o.est > 0 ? '+' : ''}{o.est.toFixed(1)}%</span>)); })()}
+                  </div>
+                </div>
+              );
+            })()}
 
-            {/* Age × hours dose grid */}
-            {gridData && <DoseAgeGrid gridData={gridData} age={age} screenTime={screenTime} />}
+            {/* Dose × Age grid */}
+            {gridData && <DoseAgeGrid gridData={gridData} age={age} screenTime={screenTime} onCellClick={(label, ids) => showProvenance(label, ids, ids.length)} />}
+
+            {/* Dose-Response scatter */}
+            <DoseResponseChart data={scatterData} />
 
           </div>
         </div>
 
         {/* Studies Panel */}
         {panelOpen && (
-          <div style={s.panel}>
+          <div style={s.panel} ref={panelRef}>
             <div style={s.panelHeader}>
-              <h2 style={{ ...s.cardTitle, margin: 0 }}>
-                <BookOpen size={18} />
-                Included Research ({filteredStudies.length.toLocaleString()} of {studyIndex ? studyIndex.length.toLocaleString() : '…'})
-              </h2>
-              <button onClick={() => setPanelOpen(false)} style={s.closeBtn}>
-                <X size={18} />
-              </button>
+              <h2 style={{ ...s.cardTitle, margin: 0 }}><BookOpen size={18} />Included Research ({filteredStudies.length.toLocaleString()} of {studyIndex ? studyIndex.length.toLocaleString() : '…'})</h2>
+              <button onClick={() => { setPanelOpen(false); setProvenance(null); }} style={s.closeBtn}><X size={18} /></button>
             </div>
 
-            <div style={s.panelFilters}>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                {(['All', ...DOMAINS] as const).map((d) => (
-                  <button
-                    key={d}
-                    onClick={() => setDomainFilter(d)}
-                    style={{
-                      ...s.filterBtn,
-                      background: domainFilter === d ? (DOMAIN_COLORS[d] || '#334155') : '#f1f5f9',
-                      color: domainFilter === d ? '#fff' : '#64748b',
-                    }}
-                  >
-                    {d}
-                  </button>
-                ))}
+            {provenance && (
+              <div style={{ padding: '12px 24px', borderBottom: '1px solid #f1f5f9', background: '#eef2ff', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 13, fontWeight: 600, color: '#4f46e5' }}>Evidence for: {provenance.label} — {provenance.ids.length} of {provenance.total} studies shown</span>
+                <button onClick={() => setProvenance(null)} style={{ background: 'none', border: 'none', color: '#4f46e5', cursor: 'pointer', fontSize: 12, fontWeight: 600, textDecoration: 'underline' }}>Show all</button>
               </div>
-              <div style={{ position: 'relative' }}>
-                <Search size={14} style={{ position: 'absolute', left: 10, top: 9, color: '#94a3b8' }} />
-                <input
-                  type="text"
-                  placeholder="Search titles..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  style={s.searchInput}
-                />
+            )}
+
+            {!provenance && (
+              <div style={s.panelFilters}>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {(['All', ...DOMAINS] as const).map((d) => (<button key={d} onClick={() => setDomainFilter(d)} style={{ ...s.filterBtn, background: domainFilter === d ? (DOMAIN_COLORS[d] || '#334155') : '#f1f5f9', color: domainFilter === d ? '#fff' : '#64748b' }}>{d}</button>))}
+                </div>
+                <div style={{ position: 'relative' }}>
+                  <Search size={14} style={{ position: 'absolute', left: 10, top: 9, color: '#94a3b8' }} />
+                  <input type="text" placeholder="Search titles..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} style={s.searchInput} />
+                </div>
               </div>
-            </div>
+            )}
 
             <div style={s.panelList}>
               {indexLoading ? (
-                <p style={{ textAlign: 'center', color: '#94a3b8', fontSize: 13, padding: 32 }}>Loading studies…</p>
+                <div style={{ padding: 24 }}>
+                  {[1, 2, 3].map((i) => (<div key={i} style={{ display: 'flex', gap: 16, padding: '14px 24px', borderBottom: '1px solid #f8fafc', alignItems: 'center' }}>
+                    <div style={{ flex: 1 }}><div className="skel" style={{ width: '70%' }} /><div className="skel" style={{ width: '40%' }} /></div>
+                    <div className="skel" style={{ width: 60, height: 28, borderRadius: 6 }} />
+                    <div className="skel" style={{ width: 50 }} />
+                  </div>))}
+                </div>
               ) : (
                 <>
                   {filteredStudies.slice(0, 200).map((study) => {
                     const impact = study.impact;
-                    return (
-                      <div key={study.id} style={s.studyRow}>
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={s.studyTitle}>{study.title}</div>
-                          <div style={s.studyMeta}>
-                            Age: {study.meanAge.toFixed(1)}y &middot; {study.dailyHours.toFixed(1)}h/day
-                            &middot; cited {study.citationScore}/10
-                            {study.publicationYear ? ` · ${study.publicationYear}` : ''}
-                            {study.studyDesign && DESIGN_LABEL[study.studyDesign] ? ` · ${DESIGN_LABEL[study.studyDesign]}` : ''}
-                            {study.contentType && CONTENT_LABEL[study.contentType] ? ` · ${CONTENT_LABEL[study.contentType]}` : ''}
-                            {study.significance === 'notSignificant' ? ' · n.s.' : ''}
-                          </div>
-                        </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
-                          <span style={{
-                            ...s.domainBadge,
-                            background: DOMAIN_COLORS[study.domain] + '18',
-                            color: DOMAIN_COLORS[study.domain],
-                          }}>
-                            {study.domain}
-                          </span>
-                          <span style={{
-                            fontWeight: 700,
-                            fontSize: 14,
-                            color: impact == null ? '#94a3b8' : impact < 0 ? '#ef4444' : '#10b981',
-                          }}>
-                            {impact == null ? 'n/a' : `${impact > 0 ? '+' : ''}${impact.toFixed(1)}%`}
-                          </span>
+                    return (<div key={study.id} style={s.studyRow}>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <a href={study.id} target="_blank" rel="noopener noreferrer" style={{ ...s.studyTitle, textDecoration: 'none', color: '#1e293b' }} onMouseEnter={(e) => (e.target as HTMLElement).style.color = '#2563eb'} onMouseLeave={(e) => (e.target as HTMLElement).style.color = '#1e293b'}>
+                          {study.title} <span style={{ fontSize: 10, verticalAlign: 'super' }}>↗</span>
+                        </a>
+                        <div style={s.studyMeta}>
+                          Age: {study.meanAge.toFixed(1)}y &middot; {study.dailyHours.toFixed(1)}h/day &middot; cited {study.citationScore}/10
+                          {study.publicationYear ? ` · ${study.publicationYear}` : ''}
+                          {study.studyDesign && DESIGN_LABEL[study.studyDesign] ? ` · ${DESIGN_LABEL[study.studyDesign]}` : ''}
+                          {study.contentType && CONTENT_LABEL[study.contentType] ? ` · ${CONTENT_LABEL[study.contentType]}` : ''}
+                          {study.significance === 'notSignificant' ? ' · n.s.' : ''}
                         </div>
                       </div>
-                    );
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
+                        <span style={{ ...s.domainBadge, background: DOMAIN_COLORS[study.domain] + '18', color: DOMAIN_COLORS[study.domain] }}>{study.domain}</span>
+                        <span style={{ fontWeight: 700, fontSize: 14, color: impact == null ? '#94a3b8' : impact < 0 ? '#ef4444' : '#10b981', fontVariantNumeric: 'tabular-nums' }}>
+                          {impact == null ? 'n/a' : `${impact > 0 ? '+' : ''}${impact.toFixed(1)}%`}
+                        </span>
+                      </div>
+                    </div>);
                   })}
-                  {filteredStudies.length > 200 && (
-                    <p style={{ textAlign: 'center', color: '#94a3b8', fontSize: 13, padding: 16 }}>
-                      Showing 200 of {filteredStudies.length.toLocaleString()} matching studies. Narrow your filter or search to see more.
-                    </p>
-                  )}
+                  {filteredStudies.length > 200 && (<p style={{ textAlign: 'center', color: '#94a3b8', fontSize: 13, padding: 16 }}>Showing 200 of {filteredStudies.length.toLocaleString()} matching studies. Narrow your filter or search to see more.</p>)}
                 </>
               )}
             </div>
           </div>
         )}
+
+        {/* Footer */}
+        <div style={{ textAlign: 'center', padding: '32px 0 16px', color: '#94a3b8', fontSize: 11, borderTop: '1px solid #e2e8f0', marginTop: 32 }}>
+          Evidence from OpenAlex · Europe PMC · CORE · open-access full texts<br />
+          Exploratory, observational evidence — not medical advice.<br />
+          Built {formattedDate}
+        </div>
+
       </div>
     </div>
   );
 }
 
-// ── Styles (identical to original) ──
+// ── Styles ──
 
 const s: Record<string, React.CSSProperties> = {
   page: { minHeight: '100vh', background: '#f8fafc', padding: '24px', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif', color: '#1e293b' },
   container: { maxWidth: 1100, margin: '0 auto' },
   title: { fontSize: 32, fontWeight: 800, margin: '0 0 4px 0', color: '#0f172a' },
-  subtitle: { fontSize: 16, color: '#64748b', margin: '0 0 32px 0' },
-  grid: { display: 'grid', gridTemplateColumns: '1fr 2fr', gap: 32 },
+  subtitle: { fontSize: 16, color: '#64748b', margin: '0' },
+  caption: { fontSize: 12, color: '#94a3b8', margin: '-12px 0 8px 0' },
+  grid: { display: 'grid', gap: 24 },
   controlsCol: { display: 'flex', flexDirection: 'column', gap: 24 },
   card: { background: '#fff', padding: 24, borderRadius: 16, border: '1px solid #e2e8f0' },
   cardTitle: { fontSize: 17, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8, margin: '0 0 20px 0' },
@@ -744,27 +607,27 @@ const s: Record<string, React.CSSProperties> = {
   sliderGroup: { marginBottom: 28 },
   sliderHeader: { display: 'flex', justifyContent: 'space-between', marginBottom: 8 },
   sliderLabel: { fontSize: 14, fontWeight: 600, color: '#334155' },
-  badge: { fontSize: 13, fontWeight: 700, color: '#2563eb', background: '#eff6ff', padding: '2px 10px', borderRadius: 6 },
+  badge: { fontSize: 13, fontWeight: 700, color: '#2563eb', background: '#eff6ff', padding: '2px 10px', borderRadius: 6, fontVariantNumeric: 'tabular-nums' },
   slider: { width: '100%', height: 8, borderRadius: 8, background: '#e2e8f0', appearance: 'none', cursor: 'pointer', accentColor: '#2563eb' },
   sliderRange: { display: 'flex', justifyContent: 'space-between', marginTop: 4, fontSize: 11, color: '#94a3b8', fontWeight: 500 },
   infoCard: { background: '#1e293b', padding: 24, borderRadius: 16 },
   infoText: { color: '#cbd5e1', fontSize: 13, lineHeight: 1.7, margin: 0 },
   vizCol: { display: 'flex', flexDirection: 'column', gap: 24 },
   impactGrid: { display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 16 },
-  impactCard: { background: '#fff', padding: 16, borderRadius: 16, border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center' },
+  impactCard: { background: '#fff', padding: 16, borderRadius: 16, border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', transition: 'border-color 0.15s' },
   impactIcon: { padding: 12, borderRadius: '50%', marginBottom: 12 },
   impactTitle: { fontSize: 13, fontWeight: 700, color: '#334155', margin: 0 },
   impactLabel: { fontSize: 11, color: '#64748b', margin: '2px 0 8px 0', height: 32 },
   impactValue: { fontSize: 24, fontWeight: 900 },
   impactStat: { fontSize: 10, color: '#94a3b8', margin: '4px 0 0 0', fontWeight: 600 },
-  evidenceStrip: { background: '#fff', border: '1px solid #e2e8f0', borderRadius: 12, padding: '10px 16px', fontSize: 12, color: '#64748b', lineHeight: 1.5 },
+  evidenceStrip: { background: '#fff', border: '1px solid #e2e8f0', borderRadius: 16, padding: '10px 16px', fontSize: 12, color: '#64748b', lineHeight: 1.5 },
   guidelineBanner: { borderRadius: 10, padding: '12px 14px', marginTop: 4 },
   chartCard: { background: '#fff', padding: 24, borderRadius: 16, border: '1px solid #e2e8f0' },
   gridHeadCell: { padding: '6px 8px', textAlign: 'center', fontSize: 11, fontWeight: 600, color: '#64748b', borderBottom: '1px solid #e2e8f0' },
-  gridCell: { padding: '8px', textAlign: 'center', borderBottom: '1px solid #f1f5f9' },
+  gridCell: { padding: '8px', textAlign: 'center', borderBottom: '1px solid #f1f5f9', transition: 'border-color 0.15s' },
   scatterTooltip: { background: '#fff', padding: '10px 14px', borderRadius: 8, border: '1px solid #e2e8f0', boxShadow: '0 4px 12px rgba(0,0,0,0.08)' },
-  toggleBtn: { display: 'flex', alignItems: 'center', gap: 8, padding: '10px 18px', borderRadius: 10, border: '1px solid #e2e8f0', fontSize: 13, fontWeight: 600, cursor: 'pointer', transition: 'all 0.15s', whiteSpace: 'nowrap' },
-  panel: { marginTop: 32, background: '#fff', borderRadius: 16, border: '1px solid #e2e8f0', overflow: 'hidden' },
+  toggleBtn: { display: 'flex', alignItems: 'center', gap: 8, padding: '10px 18px', borderRadius: 16, border: '1px solid #e2e8f0', fontSize: 13, fontWeight: 600, cursor: 'pointer', transition: 'all 0.15s', whiteSpace: 'nowrap' },
+  panel: { marginTop: 24, background: '#fff', borderRadius: 16, border: '1px solid #e2e8f0', overflow: 'hidden' },
   panelHeader: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '20px 24px', borderBottom: '1px solid #f1f5f9' },
   closeBtn: { background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8', padding: 4, borderRadius: 6 },
   panelFilters: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, padding: '14px 24px', borderBottom: '1px solid #f1f5f9' },
@@ -773,7 +636,7 @@ const s: Record<string, React.CSSProperties> = {
   filterSelect: { padding: '8px 10px', borderRadius: 8, border: '1px solid #e2e8f0', fontSize: 13, color: '#475569', background: '#fff', outline: 'none', cursor: 'pointer' },
   panelList: { maxHeight: 500, overflowY: 'auto', padding: '8px 0' },
   studyRow: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 24px', borderBottom: '1px solid #f8fafc', gap: 16 },
-  studyTitle: { fontSize: 13, fontWeight: 500, color: '#1e293b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  studyTitle: { fontSize: 13, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', cursor: 'pointer' },
   studyMeta: { fontSize: 11, color: '#94a3b8', marginTop: 2 },
   domainBadge: { padding: '3px 10px', borderRadius: 6, fontSize: 11, fontWeight: 600 },
 };
