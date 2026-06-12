@@ -1,51 +1,52 @@
-import { useState, useMemo, memo } from 'react';
+import { useState, useEffect, memo, useMemo } from 'react';
 import {
   ScatterChart, Scatter, BarChart, Bar, Cell, ErrorBar,
   XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, ReferenceLine, ZAxis, Legend,
 } from 'recharts';
 import { Brain, Activity, Moon, Heart, Info, UserCircle, BookOpen, X, Search } from 'lucide-react';
-import type { Study, HealthDomain } from './types/research.ts';
-import { studyImpact } from './lib/effectSize.ts';
-import { pooledImpact } from './lib/aggregate.ts';
-import {
-  domainGrid, nativeUnitNote, gridStudyCount, measuredBinCount,
-  AGE_BANDS, HOUR_BINS, ageBandLabel, hourBinLabel,
-} from './lib/doseGrid.ts';
-import realStudiesData from './data/realStudies.json';
-import doseResponseData from './data/doseResponseStudies.json';
+import type { HealthDomain } from './types/research.ts';
+import appData from './data/appData.json';
+import type { CellEstimate } from './lib/doseGrid.ts';
 
-const allStudies = realStudiesData as Study[];
+// ── Typed accessor helpers ──
 
-interface PerHourStudy {
-  id: string;
-  title: string;
-  meanAge: number;
-  domain: HealthDomain;
-  sampleSize: number;
-  perHourEffect: number;
-  perHourEffectType: 'none' | 'oddsRatio' | 'percent' | 'beta' | 'unitChange';
-  perHourEffectUnit: string;
-}
-const allPerHourStudies = (doseResponseData as any[]).filter(
-  (s: any) => s.perHourEffect !== null && s.perHourEffect !== undefined,
-) as PerHourStudy[];
+const cards = appData.cards as Record<string, {
+  domain: HealthDomain; label: string;
+  pooled: { median: number; p25: number; p75: number; studyCount: number; findingCount: number; scope: string };
+  impact: number; spread: number; insufficient: boolean;
+}[]>;
+
+const barRange = appData.barRange as unknown as Record<string, [number, number]>;
+const evidence = appData.evidence as Record<string, {
+  total: number; usable: number; doseUsable: number;
+  designs: { label: string; count: number }[];
+  hasYears: boolean; yearMin: number | null; yearMax: number | null;
+}>;
+const perHour = appData.perHour as Record<string, {
+  domain: HealthDomain; n: number; totalN: number; label: string | null;
+}[]>;
+const scatter = appData.scatter as Record<string, Record<string, { hours: number; variance: number; n: number }[]>>;
+const grid = appData.grid as Record<string, {
+  domains: Record<string, CellEstimate[][]>;
+  nativeNotes: Record<string, string | null>;
+  studyCount: number;
+  measuredBins: number;
+}>;
+const meta = appData.meta as { totalStudies: number; generatedAt: string };
+
+// ── Types & static data ──
 
 const DOMAINS: HealthDomain[] = ['Cognitive', 'Behavioral', 'Sleep', 'Physical'];
 const DOMAIN_COLORS: Record<string, string> = {
   Cognitive: '#3b82f6', Behavioral: '#ec4899', Sleep: '#8b5cf6', Physical: '#14b8a6',
 };
 
-// Severity thresholds on the [-100, 100] effect scale. Shared by the impact
-// cards and the bar-chart cell colors so they never disagree. Positive (a
-// beneficial association) is always green.
 const SEVERE_THRESHOLD = -50;
 const MODERATE_THRESHOLD = -20;
 const severityColor = (impact: number) =>
   impact <= SEVERE_THRESHOLD ? '#ef4444' : impact <= MODERATE_THRESHOLD ? '#f97316' : '#10b981';
 
-// Per-domain presentation metadata. The numbers themselves come from the study
-// corpus via pooledImpact() — these are just the label, icon, and copy.
 const DOMAIN_META: Record<HealthDomain, { label: string; icon: typeof Brain; description: string }> = {
   Cognitive: { label: 'Focus & Literacy', icon: Brain, description: 'Vocabulary, executive function, and attention span.' },
   Behavioral: { label: 'Mood & Aggression', icon: Heart, description: 'Hyperactivity, emotional dysregulation, and social withdrawal.' },
@@ -53,16 +54,26 @@ const DOMAIN_META: Record<HealthDomain, { label: string; icon: typeof Brain; des
   Physical: { label: 'BMI & Motor Skills', icon: Activity, description: 'Sedentary behavior, obesity risk, and motor-skill delays.' },
 };
 
-// AAP screen-time guidance, expressed as a recommended daily max by age. This is
-// a published clinical guideline — deliberately INDEPENDENT of the study medians,
-// which show no dose-response. It's what the Child Profile sliders drive.
+const AGE_BANDS: [number, number][] = [[0, 2], [2, 5], [5, 9], [9, 18]];
+const HOUR_BINS: [number, number][] = [[0, 1], [1, 2], [2, 4], [4, 8]];
+const ageBandLabel = ([lo, hi]: [number, number]) => `${lo}–${hi}y`;
+const hourBinLabel = ([lo, hi]: [number, number]) => `${lo}–${hi}h`;
+
+const DESIGN_LABEL: Record<string, string> = {
+  rct: 'RCT', cohort: 'Cohort', crossSectional: 'Cross-sectional', caseControl: 'Case-control', review: 'Review', other: '',
+};
+const CONTENT_LABEL: Record<string, string> = {
+  tv: 'TV', tablet: 'Tablet', mobile: 'Mobile', computer: 'Computer', gaming: 'Gaming', educational: 'Educational', mixed: 'Mixed', unspecified: '',
+};
+
+// ── AAP guideline ──
+
 type RiskLevel = 'Low' | 'Moderate' | 'High' | 'Very High';
 function guidelineStatus(age: number, hours: number): {
   level: RiskLevel; max: number; headline: string; detail: string;
 } {
   const max = age < 2 ? 0 : age < 5 ? 1 : 2;
   const ageBand = age < 2 ? 'under age 2' : age < 5 ? 'ages 2–5' : 'ages 6+';
-
   if (hours <= max) {
     return {
       level: 'Low', max,
@@ -95,41 +106,10 @@ const RISK_COLORS: Record<RiskLevel, { fg: string; bg: string }> = {
   'Very High': { fg: '#ef4444', bg: '#fef2f2' },
 };
 
-// Format a per-hour effect for display. Keeps native units — no fake conversion.
-function formatPerHour(
-  val: number,
-  type: 'none' | 'oddsRatio' | 'percent' | 'beta' | 'unitChange',
-  unit: string,
-): string {
-  const sign = val < 0 ? '' : '+';
-  const num = val.toFixed(type === 'oddsRatio' ? 2 : type === 'beta' ? 2 : 1);
-  switch (type) {
-    case 'oddsRatio':
-      return `${sign}${num}× odds`;
-    case 'percent':
-      return `${sign}${num}%`;
-    case 'beta':
-      return `${sign}${num} β`;
-    case 'unitChange':
-      return `${sign}${num} ${unit || 'points'}`;
-    default:
-      return `${sign}${num}`;
-  }
-}
+// ── DoseResponseChart (unchanged from original) ──
 
-// Short labels for the optional extracted fields. Empty string = don't show.
-const DESIGN_LABEL: Record<string, string> = {
-  rct: 'RCT', cohort: 'Cohort', crossSectional: 'Cross-sectional', caseControl: 'Case-control', review: 'Review', other: '',
-};
-const CONTENT_LABEL: Record<string, string> = {
-  tv: 'TV', tablet: 'Tablet', mobile: 'Mobile', computer: 'Computer', gaming: 'Gaming', educational: 'Educational', mixed: 'Mixed', unspecified: '',
-};
+type ScatterPoint = { hours: number; variance: number; n: number };
 
-type ScatterPoint = { hours: number; variance: number; title: string; n: number };
-
-// Memoized so it never re-renders on slider drags / search keystrokes — its data
-// is static, and re-laying-out 600+ SVG points on every parent render is the main
-// source of chart sluggishness.
 const DoseResponseChart = memo(function DoseResponseChart({
   data,
 }: {
@@ -172,7 +152,6 @@ const DoseResponseChart = memo(function DoseResponseChart({
                 if (!d) return null;
                 return (
                   <div style={s.scatterTooltip}>
-                    <div style={{ fontWeight: 600, marginBottom: 2, fontSize: 12, maxWidth: 260 }}>{d.title}</div>
                     <div style={{ fontSize: 11, color: '#64748b' }}>
                       {d.hours.toFixed(1)} h/day &middot; Variance: {d.variance > 0 ? '+' : ''}{d.variance.toFixed(1)}%
                     </div>
@@ -201,17 +180,19 @@ const DoseResponseChart = memo(function DoseResponseChart({
   );
 });
 
-// Age × hours dose grid. Prefers measured doseBins (■) over per-hour-slope
-// extrapolation (△). Empty cells (—) show where evidence is too thin.
+// ── DoseAgeGrid — pure renderer from precomputed grid data ──
+
 const DoseAgeGrid = memo(function DoseAgeGrid({
-  perHourStudies, corpusStudies, age, screenTime,
+  gridData, age, screenTime,
 }: {
-  perHourStudies: PerHourStudy[]; corpusStudies: Study[]; age: number; screenTime: number;
+  gridData: { domains: Record<string, CellEstimate[][]>; nativeNotes: Record<string, string | null>; studyCount: number; measuredBins: number };
+  age: number;
+  screenTime: number;
 }) {
   const [domain, setDomain] = useState<HealthDomain>('Behavioral');
-  const grid = useMemo(() => domainGrid(perHourStudies, corpusStudies, domain), [perHourStudies, corpusStudies, domain]);
-  const totalN = useMemo(() => gridStudyCount(perHourStudies), [perHourStudies]);
-  const measuredN = useMemo(() => measuredBinCount(corpusStudies), [corpusStudies]);
+  const grid = gridData.domains[domain] ?? [];
+  const totalN = gridData.studyCount;
+  const measuredN = gridData.measuredBins;
   const activeAgeRow = AGE_BANDS.findIndex(([lo, hi]) => age >= lo && age < hi);
   const activeHourCol = HOUR_BINS.findIndex(([lo, hi]) => screenTime >= lo && screenTime < hi);
 
@@ -256,7 +237,7 @@ const DoseAgeGrid = memo(function DoseAgeGrid({
         </thead>
         <tbody>
           {grid.map((row, ri) => {
-            const note = nativeUnitNote(perHourStudies, domain, AGE_BANDS[ri]);
+            const note = gridData.nativeNotes[domain] ?? null;
             const rowActive = ri === activeAgeRow;
             return (
               <tr key={ri} style={{ background: rowActive ? '#f8fafc' : undefined }}>
@@ -301,6 +282,24 @@ const DoseAgeGrid = memo(function DoseAgeGrid({
   );
 });
 
+// ── Study index row type ──
+
+interface StudyIndexRow {
+  id: string;
+  title: string;
+  domain: HealthDomain;
+  meanAge: number;
+  dailyHours: number;
+  citationScore: number;
+  publicationYear: number;
+  studyDesign: string;
+  contentType: string;
+  significance: string;
+  impact: number | null;
+}
+
+// ── App ──
+
 export default function App() {
   const [age, setAge] = useState<number>(3);
   const [screenTime, setScreenTime] = useState<number>(4);
@@ -310,163 +309,51 @@ export default function App() {
   const [sigFilter, setSigFilter] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Global evidence filters: the media type and significance dropdowns narrow the
-  // entire analysis (cards, bar chart, scatter, evidence strip, and the panel) —
-  // not just the study list. Default 'All' = the full corpus.
-  const analysisStudies = useMemo(() => {
-    let result = allStudies;
-    if (contentFilter !== 'All') result = result.filter((s) => s.contentType === contentFilter);
-    if (sigFilter !== 'All') result = result.filter((s) => s.significance === sigFilter);
-    return result;
-  }, [contentFilter, sigFilter]);
+  // Lazy-loaded study index
+  const [studyIndex, setStudyIndex] = useState<StudyIndexRow[] | null>(null);
+  const [indexLoading, setIndexLoading] = useState(false);
 
-  // Each domain's impact is the quality-weighted median effect across all studies
-  // in view — optionally filtered by age band and screen-time dose window.
-  // `spread` is the half-IQR, surfaced as an error bar so uncertainty is visible.
-  const impactData = useMemo(
-    () =>
-      DOMAINS.map((domain) => {
-        const pooled = pooledImpact(analysisStudies, domain, age);
-        const meta = DOMAIN_META[domain];
-        const insufficient = pooled.scope === 'insufficient';
-        return {
-          domain,
-          label: meta.label,
-          icon: meta.icon,
-          pooled,
-          insufficient,
-          impact: insufficient ? 0 : pooled.median,
-          spread: insufficient ? 0 : Math.round(((pooled.p75 - pooled.p25) / 2) * 10) / 10,
-        };
-      }),
-    [analysisStudies, age],
-  );
+  useEffect(() => {
+    if (panelOpen && !studyIndex && !indexLoading) {
+      setIndexLoading(true);
+      fetch('/studyIndex.json')
+        .then((res) => res.json())
+        .then((data: StudyIndexRow[]) => setStudyIndex(data))
+        .catch(() => setStudyIndex([]))
+        .finally(() => setIndexLoading(false));
+    }
+  }, [panelOpen, studyIndex, indexLoading]);
+
+  // Precomputed lookups
+  const key = `${contentFilter}|${sigFilter}`;
+  const ageKey = `${key}|${age}`;
+
+  const impactData = (cards[ageKey] ?? []).map((d) => {
+    const domainMeta = DOMAIN_META[d.domain];
+    return { ...d, icon: domainMeta.icon, label: domainMeta.label };
+  });
+
+  const barBounds: [number, number] = barRange[ageKey] ?? [-20, 10];
+  const evidenceBase = evidence[ageKey] ?? { total: meta.totalStudies, usable: 0, doseUsable: 0, designs: [], hasYears: false, yearMin: 0, yearMax: 0 };
+  const perHourBreakdown = perHour[String(age)] ?? [];
+  const scatterData = scatter[key] ?? {};
+  const gridData = grid[String(age)];
 
   const guideline = guidelineStatus(age, screenTime);
 
-  // Per-hour dose-response: filtered by age band, grouped by domain.
-  // Shows the median per-additional-hour effect from studies that report one.
-  const perHourBreakdown = useMemo(() => {
-    const band = allPerHourStudies.filter(
-      (s) => s.meanAge > 0 && Math.abs(s.meanAge - age) <= 3,
-    );
-    const byDomain = new Map<HealthDomain, PerHourStudy[]>();
-    for (const s of band) {
-      const list = byDomain.get(s.domain) || [];
-      list.push(s);
-      byDomain.set(s.domain, list);
-    }
-    return DOMAINS.map((domain) => {
-      const studies = byDomain.get(domain) || [];
-      if (studies.length === 0) return { domain, n: 0, totalN: 0, label: null };
-      // Group by effect type + unit so we never take a median across incompatible
-      // units (e.g. BMI points vs minutes vs odds ratios). Report the most-common
-      // measure for the domain, with its own sample-weighted median.
-      const groups = new Map<string, PerHourStudy[]>();
-      for (const st of studies) {
-        const key = `${st.perHourEffectType}|${st.perHourEffectUnit}`;
-        const g = groups.get(key) || [];
-        g.push(st);
-        groups.set(key, g);
-      }
-      let best: PerHourStudy[] = [];
-      for (const g of groups.values()) if (g.length > best.length) best = g;
-
-      const weighted = best
-        .map((st) => ({ v: st.perHourEffect, w: Math.sqrt(Math.max(1, st.sampleSize || 0)) }))
-        .sort((a, b) => a.v - b.v);
-      const totalW = weighted.reduce((acc, x) => acc + x.w, 0);
-      let cum = 0;
-      let medianVal = weighted[0].v;
-      for (const x of weighted) {
-        cum += x.w;
-        if (cum >= totalW / 2) { medianVal = x.v; break; }
-      }
-      return {
-        domain,
-        n: best.length,
-        totalN: studies.length,
-        label: formatPerHour(medianVal, best[0].perHourEffectType, best[0].perHourEffectUnit),
-      };
-    });
-  }, [age]);
-
-  // Auto-scale the bar-chart Y-axis to the data (medians are small, ~-3..-18%),
-  // with a minimum span so tiny values aren't over-zoomed — otherwise everything
-  // looks flat against a fixed [-100, 60] axis.
-  const barRange = useMemo<[number, number]>(() => {
-    const vals = impactData.filter((d) => !d.insufficient);
-    if (vals.length === 0) return [-20, 10];
-    const lo = Math.min(...vals.map((d) => d.impact - d.spread));
-    const hi = Math.max(0, ...vals.map((d) => d.impact + d.spread));
-    const lowBound = Math.min(-10, Math.floor((lo - 2) / 5) * 5);
-    const highBound = Math.max(5, Math.ceil((hi + 2) / 5) * 5);
-    return [lowBound, highBound];
-  }, [impactData]);
-
-  // Transparency: what the analysis is actually built on. Exposes the (mostly
-  // weak) design mix and the year span so the weighting isn't a black box.
-  const evidenceBase = useMemo(() => {
-    const designCounts: Partial<Record<string, number>> = {};
-    let yearMin = Infinity;
-    let yearMax = -Infinity;
-    let ageBandUsable = 0;
-    let doseUsable = 0;
-    for (const st of analysisStudies) {
-      if (studyImpact(st) === null) continue;
-      if (st.meanAge <= 0 || Math.abs(st.meanAge - age) > 3) continue;
-      ageBandUsable++;
-      if (st.studyDesign) designCounts[st.studyDesign] = (designCounts[st.studyDesign] ?? 0) + 1;
-      if (st.publicationYear) {
-        yearMin = Math.min(yearMin, st.publicationYear);
-        yearMax = Math.max(yearMax, st.publicationYear);
-      }
-      if (st.dailyHours > 0) doseUsable++;
-    }
-    const order = ['rct', 'cohort', 'caseControl', 'crossSectional', 'review', 'other'];
-    const designs = order
-      .filter((d) => designCounts[d])
-      .map((d) => ({ label: DESIGN_LABEL[d] || d, count: designCounts[d] as number }));
-    return {
-      total: allStudies.length,
-      usable: ageBandUsable,
-      doseUsable,
-      designs,
-      hasYears: Number.isFinite(yearMin),
-      yearMin,
-      yearMax,
-    };
-  }, [analysisStudies, age, screenTime]);
-
+  // Panel filtering from studyIndex
   const filteredStudies = useMemo(() => {
-    let result = analysisStudies;
+    if (!studyIndex) return [];
+    let result = studyIndex;
+    if (contentFilter !== 'All') result = result.filter((s) => s.contentType === contentFilter);
+    if (sigFilter !== 'All') result = result.filter((s) => s.significance === sigFilter);
     if (domainFilter !== 'All') result = result.filter((s) => s.domain === domainFilter);
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       result = result.filter((s) => s.title.toLowerCase().includes(q));
     }
     return result;
-  }, [analysisStudies, domainFilter, searchQuery]);
-
-  const scatterData = useMemo(() => {
-    const domainData: Record<string, ScatterPoint[]> = {};
-    for (const d of DOMAINS) domainData[d] = [];
-    for (const s of analysisStudies) {
-      // Exclude studies with no usable dose (dailyHours <= 0) — they can't be
-      // placed on the x-axis — and anything with no usable effect.
-      if (s.dailyHours <= 0 || s.dailyHours > 10) continue;
-      const impact = studyImpact(s);
-      if (impact == null) continue;
-      if (!domainData[s.domain]) continue; // guard against unexpected domain strings
-      domainData[s.domain].push({
-        hours: s.dailyHours,
-        variance: impact,
-        title: s.title,
-        n: s.citationScore,
-      });
-    }
-    return domainData;
-  }, [analysisStudies]);
+  }, [studyIndex, contentFilter, sigFilter, domainFilter, searchQuery]);
 
   return (
     <div style={s.page}>
@@ -478,7 +365,7 @@ export default function App() {
             <div>
               <h1 style={s.title}>Pediatric Lifestyle Calculator</h1>
               <p style={s.subtitle}>
-                Median measured effect across {allStudies.length.toLocaleString()} studies, pooled by health domain and weighted by study quality. Both sliders narrow the evidence to matching studies.
+                Median measured effect across {meta.totalStudies.toLocaleString()} studies, pooled by health domain and weighted by study quality. Both sliders narrow the evidence to matching studies.
               </p>
             </div>
             <button
@@ -542,7 +429,7 @@ export default function App() {
                 </div>
               </div>
 
-              {/* AAP-guideline readout — driven by the sliders, independent of the study medians */}
+              {/* AAP-guideline readout */}
               <div style={{ ...s.guidelineBanner, background: RISK_COLORS[guideline.level].bg }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
                   <span style={{ fontSize: 12, fontWeight: 600, color: '#64748b' }}>Screen-time exposure</span>
@@ -561,13 +448,13 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Per-hour dose-response — driven by the 52 studies with per-unit slopes */}
-              {perHourBreakdown.some((d) => d.n > 0) && (
+              {/* Per-hour dose-response */}
+              {perHourBreakdown.some((d: any) => d.n > 0) && (
                 <div style={{ ...s.guidelineBanner, background: '#f8fafc' }}>
                   <div style={{ fontSize: 11, fontWeight: 700, color: '#475569', marginBottom: 6 }}>
                     Per additional hour of screen time (age ~{age}):
                   </div>
-                  {perHourBreakdown.map((d) => {
+                  {perHourBreakdown.map((d: any) => {
                     const color = DOMAIN_COLORS[d.domain];
                     return (
                       <div key={d.domain} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, padding: '2px 0' }}>
@@ -588,7 +475,7 @@ export default function App() {
               )}
             </div>
 
-            {/* Global evidence filters — narrow the whole analysis */}
+            {/* Global evidence filters */}
             <div style={s.card}>
               <h2 style={{ ...s.cardTitle, marginBottom: 4 }}>
                 <Search size={18} color="#4f46e5" />
@@ -646,13 +533,13 @@ export default function App() {
 
             {/* Impact Cards */}
             <div style={s.impactGrid}>
-              {impactData.map((data) => {
+              {impactData.map((data: any) => {
                 const Icon = data.icon;
                 const { pooled, insufficient } = data;
                 const color = insufficient ? '#94a3b8' : severityColor(pooled.median);
                 const isSevere = !insufficient && pooled.median <= SEVERE_THRESHOLD;
                 const isModerate = !insufficient && pooled.median <= MODERATE_THRESHOLD && pooled.median > SEVERE_THRESHOLD;
-                const perHour = perHourBreakdown.find((p) => p.domain === data.domain);
+                const perHour = perHourBreakdown.find((p: any) => p.domain === data.domain);
                 return (
                   <div key={data.domain} style={s.impactCard}>
                     <div style={{
@@ -695,7 +582,7 @@ export default function App() {
               {evidenceBase.designs.length > 0 && (
                 <span>
                   {' · '}
-                  {evidenceBase.designs.map((d, i) => (
+                  {evidenceBase.designs.map((d: any, i: number) => (
                     <span key={d.label}>
                       {i > 0 ? ' · ' : ''}
                       <strong style={{ color: '#334155' }}>{d.count}</strong> {d.label}
@@ -706,7 +593,7 @@ export default function App() {
               <span style={{ color: '#cbd5e1' }}> — stronger designs weighted higher.</span>
             </div>
 
-            {/* Chart 1: data-driven domain breakdown (pooled median + IQR error bar) */}
+            {/* Chart 1: domain breakdown */}
             <div style={{ ...s.chartCard, height: 360 }}>
               <h2 style={s.cardTitle}>Domain Impact Breakdown</h2>
               <p style={{ fontSize: 12, color: '#94a3b8', margin: '-12px 0 8px 0' }}>
@@ -717,7 +604,7 @@ export default function App() {
                   <BarChart data={impactData} margin={{ top: 10, right: 20, left: 0, bottom: 5 }}>
                     <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
                     <XAxis dataKey="domain" axisLine={false} tickLine={false} tick={{ fill: '#64748b', fontWeight: 600, fontSize: 12 }} />
-                    <YAxis domain={barRange} axisLine={false} tickLine={false} tick={{ fill: '#94a3b8', fontSize: 11 }} tickFormatter={(val) => `${val}%`} />
+                    <YAxis domain={barBounds} axisLine={false} tickLine={false} tick={{ fill: '#94a3b8', fontSize: 11 }} tickFormatter={(val) => `${val}%`} />
                     <Tooltip
                       cursor={{ fill: '#f8fafc' }}
                       formatter={(value, _name, item) => {
@@ -728,7 +615,7 @@ export default function App() {
                     />
                     <ReferenceLine y={0} stroke="#94a3b8" strokeWidth={2} />
                     <Bar dataKey="impact" radius={[4, 4, 4, 4]} maxBarSize={50} isAnimationActive={false}>
-                      {impactData.map((entry, index) => (
+                      {impactData.map((entry: any, index: number) => (
                         <Cell key={`cell-${index}`} fill={entry.insufficient ? '#cbd5e1' : severityColor(entry.impact)} />
                       ))}
                       <ErrorBar dataKey="spread" width={5} strokeWidth={1.5} stroke="#475569" />
@@ -738,11 +625,11 @@ export default function App() {
               </div>
             </div>
 
-            {/* Chart 2: data-driven dose-response matrix */}
+            {/* Chart 2: dose-response matrix */}
             <DoseResponseChart data={scatterData} />
 
-            {/* Age × hours dose grid (per-hour-slope extrapolation; sparse on purpose) */}
-            <DoseAgeGrid perHourStudies={allPerHourStudies} corpusStudies={allStudies} age={age} screenTime={screenTime} />
+            {/* Age × hours dose grid */}
+            {gridData && <DoseAgeGrid gridData={gridData} age={age} screenTime={screenTime} />}
 
           </div>
         </div>
@@ -753,7 +640,7 @@ export default function App() {
             <div style={s.panelHeader}>
               <h2 style={{ ...s.cardTitle, margin: 0 }}>
                 <BookOpen size={18} />
-                Included Research ({filteredStudies.length.toLocaleString()} of {allStudies.length.toLocaleString()})
+                Included Research ({filteredStudies.length.toLocaleString()} of {studyIndex ? studyIndex.length.toLocaleString() : '…'})
               </h2>
               <button onClick={() => setPanelOpen(false)} style={s.closeBtn}>
                 <X size={18} />
@@ -789,44 +676,50 @@ export default function App() {
             </div>
 
             <div style={s.panelList}>
-              {filteredStudies.slice(0, 200).map((study) => {
-                const impact = studyImpact(study);
-                return (
-                <div key={study.id} style={s.studyRow}>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={s.studyTitle}>{study.title}</div>
-                    <div style={s.studyMeta}>
-                      Age: {study.meanAge.toFixed(1)}y &middot; {study.dailyHours.toFixed(1)}h/day
-                      &middot; cited {study.citationScore}/10
-                      {study.publicationYear ? ` · ${study.publicationYear}` : ''}
-                      {study.studyDesign && DESIGN_LABEL[study.studyDesign] ? ` · ${DESIGN_LABEL[study.studyDesign]}` : ''}
-                      {study.contentType && CONTENT_LABEL[study.contentType] ? ` · ${CONTENT_LABEL[study.contentType]}` : ''}
-                      {study.significance === 'notSignificant' ? ' · n.s.' : ''}
-                    </div>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
-                    <span style={{
-                      ...s.domainBadge,
-                      background: DOMAIN_COLORS[study.domain] + '18',
-                      color: DOMAIN_COLORS[study.domain],
-                    }}>
-                      {study.domain}
-                    </span>
-                    <span style={{
-                      fontWeight: 700,
-                      fontSize: 14,
-                      color: impact == null ? '#94a3b8' : impact < 0 ? '#ef4444' : '#10b981',
-                    }}>
-                      {impact == null ? 'n/a' : `${impact > 0 ? '+' : ''}${impact.toFixed(1)}%`}
-                    </span>
-                  </div>
-                </div>
-                );
-              })}
-              {filteredStudies.length > 200 && (
-                <p style={{ textAlign: 'center', color: '#94a3b8', fontSize: 13, padding: 16 }}>
-                  Showing 200 of {filteredStudies.length.toLocaleString()} matching studies. Narrow your filter or search to see more.
-                </p>
+              {indexLoading ? (
+                <p style={{ textAlign: 'center', color: '#94a3b8', fontSize: 13, padding: 32 }}>Loading studies…</p>
+              ) : (
+                <>
+                  {filteredStudies.slice(0, 200).map((study) => {
+                    const impact = study.impact;
+                    return (
+                      <div key={study.id} style={s.studyRow}>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={s.studyTitle}>{study.title}</div>
+                          <div style={s.studyMeta}>
+                            Age: {study.meanAge.toFixed(1)}y &middot; {study.dailyHours.toFixed(1)}h/day
+                            &middot; cited {study.citationScore}/10
+                            {study.publicationYear ? ` · ${study.publicationYear}` : ''}
+                            {study.studyDesign && DESIGN_LABEL[study.studyDesign] ? ` · ${DESIGN_LABEL[study.studyDesign]}` : ''}
+                            {study.contentType && CONTENT_LABEL[study.contentType] ? ` · ${CONTENT_LABEL[study.contentType]}` : ''}
+                            {study.significance === 'notSignificant' ? ' · n.s.' : ''}
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
+                          <span style={{
+                            ...s.domainBadge,
+                            background: DOMAIN_COLORS[study.domain] + '18',
+                            color: DOMAIN_COLORS[study.domain],
+                          }}>
+                            {study.domain}
+                          </span>
+                          <span style={{
+                            fontWeight: 700,
+                            fontSize: 14,
+                            color: impact == null ? '#94a3b8' : impact < 0 ? '#ef4444' : '#10b981',
+                          }}>
+                            {impact == null ? 'n/a' : `${impact > 0 ? '+' : ''}${impact.toFixed(1)}%`}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {filteredStudies.length > 200 && (
+                    <p style={{ textAlign: 'center', color: '#94a3b8', fontSize: 13, padding: 16 }}>
+                      Showing 200 of {filteredStudies.length.toLocaleString()} matching studies. Narrow your filter or search to see more.
+                    </p>
+                  )}
+                </>
               )}
             </div>
           </div>
@@ -836,14 +729,10 @@ export default function App() {
   );
 }
 
+// ── Styles (identical to original) ──
+
 const s: Record<string, React.CSSProperties> = {
-  page: {
-    minHeight: '100vh',
-    background: '#f8fafc',
-    padding: '24px',
-    fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-    color: '#1e293b',
-  },
+  page: { minHeight: '100vh', background: '#f8fafc', padding: '24px', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif', color: '#1e293b' },
   container: { maxWidth: 1100, margin: '0 auto' },
   title: { fontSize: 32, fontWeight: 800, margin: '0 0 4px 0', color: '#0f172a' },
   subtitle: { fontSize: 16, color: '#64748b', margin: '0 0 32px 0' },
@@ -868,71 +757,23 @@ const s: Record<string, React.CSSProperties> = {
   impactLabel: { fontSize: 11, color: '#64748b', margin: '2px 0 8px 0', height: 32 },
   impactValue: { fontSize: 24, fontWeight: 900 },
   impactStat: { fontSize: 10, color: '#94a3b8', margin: '4px 0 0 0', fontWeight: 600 },
-  evidenceStrip: {
-    background: '#fff', border: '1px solid #e2e8f0', borderRadius: 12,
-    padding: '10px 16px', fontSize: 12, color: '#64748b', lineHeight: 1.5,
-  },
-  guidelineBanner: {
-    borderRadius: 10, padding: '12px 14px', marginTop: 4,
-  },
+  evidenceStrip: { background: '#fff', border: '1px solid #e2e8f0', borderRadius: 12, padding: '10px 16px', fontSize: 12, color: '#64748b', lineHeight: 1.5 },
+  guidelineBanner: { borderRadius: 10, padding: '12px 14px', marginTop: 4 },
   chartCard: { background: '#fff', padding: 24, borderRadius: 16, border: '1px solid #e2e8f0' },
   gridHeadCell: { padding: '6px 8px', textAlign: 'center', fontSize: 11, fontWeight: 600, color: '#64748b', borderBottom: '1px solid #e2e8f0' },
   gridCell: { padding: '8px', textAlign: 'center', borderBottom: '1px solid #f1f5f9' },
   scatterTooltip: { background: '#fff', padding: '10px 14px', borderRadius: 8, border: '1px solid #e2e8f0', boxShadow: '0 4px 12px rgba(0,0,0,0.08)' },
-  toggleBtn: {
-    display: 'flex', alignItems: 'center', gap: 8,
-    padding: '10px 18px', borderRadius: 10, border: '1px solid #e2e8f0',
-    fontSize: 13, fontWeight: 600, cursor: 'pointer',
-    transition: 'all 0.15s', whiteSpace: 'nowrap',
-  },
-  panel: {
-    marginTop: 32, background: '#fff', borderRadius: 16,
-    border: '1px solid #e2e8f0', overflow: 'hidden',
-  },
-  panelHeader: {
-    display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-    padding: '20px 24px', borderBottom: '1px solid #f1f5f9',
-  },
-  closeBtn: {
-    background: 'none', border: 'none', cursor: 'pointer',
-    color: '#94a3b8', padding: 4, borderRadius: 6,
-  },
-  panelFilters: {
-    display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-    flexWrap: 'wrap', gap: 12, padding: '14px 24px',
-    borderBottom: '1px solid #f1f5f9',
-  },
-  filterBtn: {
-    padding: '5px 14px', borderRadius: 8, border: 'none',
-    fontSize: 12, fontWeight: 600, cursor: 'pointer',
-    transition: 'all 0.15s',
-  },
-  searchInput: {
-    padding: '8px 12px 8px 32px', borderRadius: 8,
-    border: '1px solid #e2e8f0', fontSize: 13,
-    width: 200, outline: 'none',
-  },
-  filterSelect: {
-    padding: '8px 10px', borderRadius: 8,
-    border: '1px solid #e2e8f0', fontSize: 13,
-    color: '#475569', background: '#fff', outline: 'none', cursor: 'pointer',
-  },
-  panelList: {
-    maxHeight: 500, overflowY: 'auto', padding: '8px 0',
-  },
-  studyRow: {
-    display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-    padding: '12px 24px', borderBottom: '1px solid #f8fafc',
-    gap: 16,
-  },
-  studyTitle: {
-    fontSize: 13, fontWeight: 500, color: '#1e293b',
-    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-  },
-  studyMeta: {
-    fontSize: 11, color: '#94a3b8', marginTop: 2,
-  },
-  domainBadge: {
-    padding: '3px 10px', borderRadius: 6, fontSize: 11, fontWeight: 600,
-  },
+  toggleBtn: { display: 'flex', alignItems: 'center', gap: 8, padding: '10px 18px', borderRadius: 10, border: '1px solid #e2e8f0', fontSize: 13, fontWeight: 600, cursor: 'pointer', transition: 'all 0.15s', whiteSpace: 'nowrap' },
+  panel: { marginTop: 32, background: '#fff', borderRadius: 16, border: '1px solid #e2e8f0', overflow: 'hidden' },
+  panelHeader: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '20px 24px', borderBottom: '1px solid #f1f5f9' },
+  closeBtn: { background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8', padding: 4, borderRadius: 6 },
+  panelFilters: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, padding: '14px 24px', borderBottom: '1px solid #f1f5f9' },
+  filterBtn: { padding: '5px 14px', borderRadius: 8, border: 'none', fontSize: 12, fontWeight: 600, cursor: 'pointer', transition: 'all 0.15s' },
+  searchInput: { padding: '8px 12px 8px 32px', borderRadius: 8, border: '1px solid #e2e8f0', fontSize: 13, width: 200, outline: 'none' },
+  filterSelect: { padding: '8px 10px', borderRadius: 8, border: '1px solid #e2e8f0', fontSize: 13, color: '#475569', background: '#fff', outline: 'none', cursor: 'pointer' },
+  panelList: { maxHeight: 500, overflowY: 'auto', padding: '8px 0' },
+  studyRow: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 24px', borderBottom: '1px solid #f8fafc', gap: 16 },
+  studyTitle: { fontSize: 13, fontWeight: 500, color: '#1e293b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  studyMeta: { fontSize: 11, color: '#94a3b8', marginTop: 2 },
+  domainBadge: { padding: '3px 10px', borderRadius: 6, fontSize: 11, fontWeight: 600 },
 };
