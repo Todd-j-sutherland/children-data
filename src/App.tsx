@@ -14,7 +14,7 @@ const evidence = appData.evidence as unknown as Record<string, {
   designs: { label: string; count: number }[];
   hasYears: boolean; yearMin: number | null; yearMax: number | null;
 }>;
-const meta = appData.meta as { totalStudies: number; generatedAt: string };
+const meta = appData.meta as { totalStudies: number; totalFindings: number; studiesWithCI: number; yearMin: number; yearMax: number; yearSpan: number; generatedAt: string };
 const trends = appData.trends as unknown as {
   byHours: Record<string, Record<string, { h: number; y: number; lo: number; hi: number }[]>>;
   fit: Record<string, {
@@ -39,6 +39,134 @@ const CONTENT_LABEL: Record<string, string> = {
   tv: 'TV', tablet: 'Tablet', mobile: 'Mobile', computer: 'Computer', gaming: 'Gaming', educational: 'Educational', mixed: 'Mixed', unspecified: '',
 };
 
+
+function effectBand(pct: number) {
+  const abs = Math.abs(pct);
+  if (abs < 5) return 'negligible';
+  if (abs < 12) return 'small';
+  if (abs < 20) return 'moderate';
+  return 'large';
+}
+
+function EffectBandLabel({ pct }: { pct: number }) {
+  const band = effectBand(pct);
+  const color = band === 'negligible' ? '#94a3b8' : band === 'small' ? '#34d399' : band === 'moderate' ? '#fbbf24' : '#ef4444';
+  return <span style={{ color, fontSize: '0.85em', fontWeight: 600, marginLeft: 4 }}>{band}</span>;
+}
+
+function HeroBand({ totalStudies, findingsCount, studiesWithCI, yearSpan, onTour }: { totalStudies: number, findingsCount: number, studiesWithCI: number, yearSpan: number, onTour: () => void }) {
+  const prefersReduced = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const [counts, setCounts] = useState(() => prefersReduced
+    ? { s: totalStudies, f: findingsCount, c: studiesWithCI, y: yearSpan }
+    : { s: 0, f: 0, c: 0, y: 0 });
+  useEffect(() => {
+    if (prefersReduced) { setCounts({ s: totalStudies, f: findingsCount, c: studiesWithCI, y: yearSpan }); return; }
+    const duration = 1000;
+    let startTime: number | null = null;
+    let frameId: number;
+    const animate = (timestamp: number) => {
+      if (!startTime) startTime = timestamp;
+      const progress = Math.min((timestamp - startTime) / duration, 1);
+      const ease = 1 - Math.pow(1 - progress, 3);
+      setCounts({
+        s: Math.floor(ease * totalStudies),
+        f: Math.floor(ease * findingsCount),
+        c: Math.floor(ease * studiesWithCI),
+        y: Math.floor(ease * yearSpan)
+      });
+      if (progress < 1) frameId = requestAnimationFrame(animate);
+    };
+    frameId = requestAnimationFrame(animate);
+    return () => cancelAnimationFrame(frameId);
+  }, [totalStudies, findingsCount, studiesWithCI, yearSpan, prefersReduced]);
+
+  return (
+    <div className="hero-band fade-in-up">
+      <div className="hero-glow" />
+      <div className="hero-content">
+        <div className="hero-chip">
+          EVIDENCE SYNTHESIS · {totalStudies.toLocaleString()} studies · {findingsCount.toLocaleString()} findings
+        </div>
+        <h1 className="hero-h1">How screen time tracks with child development</h1>
+        <p className="hero-sub">
+          A living meta-analysis of {totalStudies.toLocaleString()} studies — pooled, quality-weighted, and traceable to source. Explore by age, screen time, and media type.
+        </p>
+        <div style={{ display: 'flex', gap: 32, marginTop: 24, flexWrap: 'wrap' }}>
+          <div><div className="stat-counter">{counts.s.toLocaleString()}</div><div className="stat-label">Studies</div></div>
+          <div><div className="stat-counter">{counts.f.toLocaleString()}</div><div className="stat-label">Findings</div></div>
+          <div><div className="stat-counter">{counts.c.toLocaleString()}</div><div className="stat-label">Studies with CI</div></div>
+          <div><div className="stat-counter">{counts.y}</div><div className="stat-label">Years span</div></div>
+        </div>
+        <div style={{ marginTop: 32, display: 'flex', gap: 16 }}>
+          <button id="btn-tour" onClick={onTour} style={{ background: '#f8fafc', color: '#0f172a', padding: '12px 24px', borderRadius: 8, fontWeight: 700, border: 'none', cursor: 'pointer' }}>Take the tour</button>
+          <button id="btn-studies" onClick={() => { document.getElementById('notable-studies-section')?.scrollIntoView({behavior: 'smooth'}) }} style={{ background: 'rgba(255,255,255,0.1)', color: '#f8fafc', padding: '12px 24px', borderRadius: 8, fontWeight: 600, border: '1px solid rgba(255,255,255,0.2)', cursor: 'pointer' }}>View studies</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function EffectExplainer() {
+  const [open, setOpen] = useState(true);
+  return (
+    <div style={{ background: 'rgba(15,23,42,0.6)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 16, padding: 24, marginBottom: 24 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', cursor: 'pointer' }} onClick={() => setOpen(!open)}>
+        <h3 style={{ margin: 0, color: '#f8fafc', fontSize: 16 }}>What the % means</h3>
+        <span style={{ color: '#94a3b8' }}>{open ? 'Hide' : 'Show'}</span>
+      </div>
+      {open && (
+        <div style={{ marginTop: 16, color: '#cbd5e1', fontSize: 14, lineHeight: 1.6 }}>
+          <p style={{ margin: '0 0 16px' }}>Each number is a <strong>standardized effect size</strong> — how far the average outcome shifts, in pooled standard-deviation units, not a probability. Negative = worse outcomes associated with more screen time.</p>
+          <div style={{ display: 'flex', gap: 12, background: 'rgba(0,0,0,0.2)', padding: '12px 16px', borderRadius: 8, marginBottom: 16, fontWeight: 600, flexWrap: 'wrap' }}>
+            <span style={{ color: '#94a3b8' }}>&lt;5% negligible</span> · 
+            <span style={{ color: '#34d399' }}>5–12% small</span> · 
+            <span style={{ color: '#fbbf24' }}>12–20% moderate</span> · 
+            <span style={{ color: '#ef4444' }}>&gt;20% large</span>
+          </div>
+          <p style={{ margin: '0 0 16px' }}>A real-life way to picture it: a <strong>small</strong> effect (~−8%) is roughly nudging a child from the middle of the pack (50th percentile) to about the 42nd on that outcome; a <strong>moderate</strong> effect (~−15%) to about the 30th. Group averages — not any one child's destiny.</p>
+          <p style={{ margin: 0, fontSize: 13, color: '#64748b' }}>These are <strong>associations</strong> pooled across observational studies — they don't prove screen time <em>causes</em> the outcome, and individual children vary widely.</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const notableStudies = (appData as any).notableStudies;
+
+function NotableStudiesShowcase({ activeDomain }: { activeDomain: string }) {
+  const domains = activeDomain === 'All' ? Object.keys(notableStudies) : [activeDomain];
+  return (
+    <div id="notable-studies-section" style={{ marginTop: 48, paddingBottom: 64 }}>
+      <h3 style={{ color: '#f8fafc', fontSize: 20, marginBottom: 8 }}>Notable Studies</h3>
+      <p style={{ color: '#94a3b8', fontSize: 14, marginBottom: 24 }}>The most-cited, large, full-text studies behind these domains — every number above traces back to studies like these.</p>
+      
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 16 }}>
+        {domains.map(d => (notableStudies[d] || []).map((s: any) => (
+          <div key={s.id} style={{ background: 'rgba(15,23,42,0.6)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 12, padding: 16 }}>
+            <div style={{ color: DOMAIN_COLORS[d as keyof typeof DOMAIN_COLORS] || '#fff', fontSize: 12, fontWeight: 700, marginBottom: 8, textTransform: 'uppercase' }}>{d}</div>
+            <a href={s.id} target="_blank" rel="noreferrer" style={{ color: '#f8fafc', fontSize: 15, fontWeight: 600, textDecoration: 'none', display: 'block', marginBottom: 12, lineHeight: 1.4 }}>
+              {s.title} ↗
+            </a>
+            <div style={{ display: 'flex', gap: 8, fontSize: 12, color: '#94a3b8', marginBottom: 16, flexWrap: 'wrap' }}>
+              <span>{s.year}</span> · 
+              <span style={{ background: 'rgba(255,255,255,0.1)', padding: '2px 6px', borderRadius: 4 }}>{s.design}</span> · 
+              <span>n={s.n.toLocaleString()}</span>
+            </div>
+            <div style={{ background: 'rgba(0,0,0,0.2)', padding: '8px 12px', borderRadius: 8, display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span style={{ fontWeight: 700, color: s.effect < 0 ? '#f43f5e' : '#34d399' }}>{s.effect > 0 ? '+' : ''}{s.effect.toFixed(1)}%</span>
+              <span style={{ fontSize: 13, color: '#cbd5e1' }}>on {s.outcome}</span>
+              {s.ciLow != null && s.ciHigh != null && (
+                <span style={{ fontSize: 11, color: '#64748b' }}>95% CI {s.ciLow.toFixed(1)} to {s.ciHigh.toFixed(1)}</span>
+              )}
+            </div>
+          </div>
+        )))}
+      </div>
+    </div>
+  );
+}
+
+
 function useIsNarrow(): boolean {
   const [narrow, setNarrow] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 920px)').matches);
   useEffect(() => {
@@ -59,7 +187,7 @@ const CustomTooltip = ({ active, payload, label }: any) => {
       return (
         <div className="glass-panel" style={{ padding: '12px 16px', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.1)' }}>
           <div style={{ color: '#94a3b8', fontSize: 12, marginBottom: 4 }}>Study Finding ({data.payload?.domain})</div>
-          <div style={{ color: '#f8fafc', fontSize: 16, fontWeight: 700 }}>{Number(data.value).toFixed(1)}% effect</div>
+          <div style={{ color: '#f8fafc', fontSize: 16, fontWeight: 700 }}>{Number(data.value).toFixed(1)}% effect <EffectBandLabel pct={Number(data.value)} /></div>
           <div style={{ color: '#94a3b8', fontSize: 12, marginTop: 2 }}>at {Number(label).toFixed(1)} h/day</div>
           <div style={{ color: '#64748b', fontSize: 11, marginTop: 6, fontStyle: 'italic' }}>Compared to ≤1-2h baseline</div>
         </div>
@@ -73,7 +201,7 @@ const CustomTooltip = ({ active, payload, label }: any) => {
           <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '4px 0', fontSize: 13 }}>
             <div style={{ width: 8, height: 8, borderRadius: '50%', background: p.color }} />
             <span style={{ color: '#cbd5e1', width: 80 }}>{p.payload?.domain || p.name}</span>
-            <span style={{ color: '#f8fafc', fontWeight: 700, marginLeft: 'auto' }}>{Number(p.value).toFixed(1)}%</span>
+            <span style={{ color: '#f8fafc', fontWeight: 700, marginLeft: 'auto' }}>{Number(p.value).toFixed(1)}% <EffectBandLabel pct={Number(p.value)} /></span>
           </div>
         ))}
       </div>
@@ -87,7 +215,7 @@ export default function App() {
   const [userAge, setUserAge] = useState<number>(3);
   const [userContentFilter, setUserContentFilter] = useState<string>('All');
   const [userActiveDomain, setUserActiveDomain] = useState<HealthDomain | 'All'>('All');
-  const [storyStep, setStoryStep] = useState<number | null>(0);
+  const [tourStep, setTourStep] = useState<number | null>(0);
   const [tourAge, setTourAge] = useState<number>(1);
   const [showInsightsModal, setShowInsightsModal] = useState<boolean>(false);
 
@@ -95,7 +223,7 @@ export default function App() {
 
   // Guided Tour Age Animation Effect
   useEffect(() => {
-    if (storyStep === 3) { // Moved to step 3
+    if (tourStep === 3) { // Moved to step 3
       let a = 1;
       const interval = setInterval(() => {
         setTourAge(a);
@@ -106,39 +234,47 @@ export default function App() {
       }, 250); // Slightly slower animation for better viewing
       return () => clearInterval(interval);
     }
-  }, [storyStep]);
+  }, [tourStep]);
 
   // Derived state
   let age = userAge;
   let activeDomain = userActiveDomain;
   let contentFilter = userContentFilter;
 
-  if (storyStep === 0) {
+  if (tourStep === 0) {
     age = 8;
     activeDomain = 'All';
     contentFilter = 'All';
-  } else if (storyStep === 1) {
+  } else if (tourStep === 1) {
     age = 8;
     activeDomain = 'All';
     contentFilter = 'All';
-  } else if (storyStep === 2) {
+  } else if (tourStep === 2) {
     age = 8;
     activeDomain = 'Sleep';
     contentFilter = 'All';
-  } else if (storyStep === 3) {
+  } else if (tourStep === 3) {
     age = tourAge;
     activeDomain = 'Behavioral';
     contentFilter = 'All';
-  } else if (storyStep === 4) {
+  } else if (tourStep === 4) {
     age = 8;
     activeDomain = 'Physical';
     contentFilter = 'tv';
-  } else if (storyStep === 5) {
+  } else if (tourStep === 5) {
     age = 8;
     activeDomain = 'Physical';
     contentFilter = 'mobile';
   }
 
+  const [tourSeen, setTourSeen] = useState(() => localStorage.getItem('tourSeen') === '1');
+  useEffect(() => {
+    if (!tourSeen) {
+      setTourStep(0);
+      localStorage.setItem('tourSeen', '1');
+      setTourSeen(true);
+    }
+  }, [tourSeen]);
   const STORY_STEPS = [
     { title: "The Grand Overview", text: "Welcome to the Dose-Response explorer. This isn't just a chart; it's the combined brainpower of over 4,000 pediatric studies! Every dot you see here represents real children, comparing heavy screen users against kids who barely use screens at all." },
     { title: "The 'Everything Goes Down' Rule", text: "At a high level, the trend is unmistakable. As daily screen time climbs past 2 hours, outcomes across the board—sleep, behavior, cognition, and physical health—start to take a hit. But the devil is in the details..." },
@@ -206,8 +342,8 @@ export default function App() {
         display: 'flex', 
         flexDirection: 'column',
         zIndex: 10,
-        pointerEvents: storyStep !== null ? 'none' : 'auto',
-        opacity: storyStep !== null ? 0.6 : 1,
+        pointerEvents: tourStep !== null ? 'none' : 'auto',
+        opacity: tourStep !== null ? 0.6 : 1,
         transition: 'opacity 0.3s'
       }}>
         <div style={{ padding: '32px 32px 24px' }}>
@@ -282,7 +418,7 @@ export default function App() {
       <div style={{ flex: 1, position: 'relative', display: 'flex', flexDirection: 'column' }}>
         
         {/* Story Overlay */}
-        {storyStep !== null && storyStep < STORY_STEPS.length && (
+        {tourStep !== null && tourStep < STORY_STEPS.length && (
           <div className="glass-panel" style={{
             position: 'absolute',
             bottom: 40,
@@ -299,36 +435,36 @@ export default function App() {
             flexDirection: 'column',
             gap: 16
           }}>
-            <button onClick={() => setStoryStep(null)} style={{ position: 'absolute', top: 16, right: 16, background: 'none', border: 'none', color: '#64748b', cursor: 'pointer' }}><X size={20} /></button>
+            <button onClick={() => setTourStep(null)} style={{ position: 'absolute', top: 16, right: 16, background: 'none', border: 'none', color: '#64748b', cursor: 'pointer' }}><X size={20} /></button>
             
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               <div style={{ background: '#6366f1', color: '#fff', width: 28, height: 28, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 'bold', fontSize: 14 }}>
-                {storyStep + 1}
+                {tourStep + 1}
               </div>
-              <h3 style={{ margin: 0, color: '#f8fafc', fontSize: 18 }}>{STORY_STEPS[storyStep].title}</h3>
+              <h3 style={{ margin: 0, color: '#f8fafc', fontSize: 18 }}>{STORY_STEPS[tourStep].title}</h3>
             </div>
             
             <p style={{ margin: 0, color: '#cbd5e1', fontSize: 15, lineHeight: 1.6 }}>
-              {STORY_STEPS[storyStep].text}
+              {STORY_STEPS[tourStep].text}
             </p>
 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 }}>
               <div style={{ display: 'flex', gap: 4 }}>
                 {STORY_STEPS.map((_, i) => (
-                  <div key={i} style={{ width: 8, height: 8, borderRadius: '50%', background: i === storyStep ? '#6366f1' : 'rgba(255,255,255,0.1)' }} />
+                  <div key={i} style={{ width: 8, height: 8, borderRadius: '50%', background: i === tourStep ? '#6366f1' : 'rgba(255,255,255,0.1)' }} />
                 ))}
               </div>
               <button 
                 onClick={() => {
-                  if (storyStep === STORY_STEPS.length - 1) {
-                    setStoryStep(null);
+                  if (tourStep === STORY_STEPS.length - 1) {
+                    setTourStep(null);
                   } else {
-                    setStoryStep(s => s! + 1);
+                    setTourStep(s => s! + 1);
                   }
                 }}
                 style={{ background: '#f8fafc', color: '#0f172a', border: 'none', padding: '10px 20px', borderRadius: 20, fontWeight: 700, fontSize: 14, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
               >
-                {storyStep === STORY_STEPS.length - 1 ? 'Start Exploring' : 'Next'}
+                {tourStep === STORY_STEPS.length - 1 ? 'Start Exploring' : 'Next'}
                 <ChevronRight size={16} />
               </button>
             </div>
@@ -427,11 +563,14 @@ export default function App() {
         <div style={{ position: 'absolute', top: '10%', left: '20%', width: '40vw', height: '40vw', background: 'radial-gradient(circle, rgba(99, 102, 241, 0.05) 0%, rgba(0,0,0,0) 70%)', borderRadius: '50%', pointerEvents: 'none' }} />
         <div style={{ position: 'absolute', bottom: '-10%', right: '-5%', width: '50vw', height: '50vw', background: 'radial-gradient(circle, rgba(168, 85, 247, 0.03) 0%, rgba(0,0,0,0) 70%)', borderRadius: '50%', pointerEvents: 'none' }} />
 
-        <div style={{ flex: 1, padding: narrow ? '24px 16px' : '48px 64px 48px 32px', minHeight: 0 }}>
+        <div style={{ flex: 1, padding: narrow ? '24px 16px' : '48px 64px 48px 32px', overflowY: 'auto' }}>
           
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 24, zIndex: 1, position: 'relative' }}>
             <div>
-              <h2 style={{ fontSize: 24, fontWeight: 700, color: '#f8fafc', margin: '0 0 8px 0' }}>Fitted Meta-Regression</h2>
+              
+  <HeroBand totalStudies={meta.totalStudies} findingsCount={meta.totalFindings} studiesWithCI={meta.studiesWithCI} yearSpan={meta.yearSpan} onTour={() => setTourStep(0)} />
+  <EffectExplainer />
+  <h2 style={{ fontSize: 24, fontWeight: 700, color: '#f8fafc', margin: '0 0 8px 0' }}>Fitted Meta-Regression</h2>
               <p style={{ fontSize: 14, color: '#94a3b8', margin: 0, maxWidth: 600 }}>
                 Each dot represents one within-study comparison of a higher-use category vs a low-use baseline. The lines show the weighted least squares trend per domain.
               </p>
@@ -545,15 +684,17 @@ export default function App() {
                     <span style={{ color: '#f8fafc', fontWeight: 600, fontSize: 14 }}>{de.domain}</span>
                   </div>
                   <div style={{ color: '#94a3b8', fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
-                    {mb.slopePerHour.toFixed(1)}%/h (n={mb.n})
+                    {mb.slopePerHour.toFixed(1)}%/h <EffectBandLabel pct={mb.slopePerHour} /> (n={mb.n})
                   </div>
                 </div>
               ); 
             })}
-          </div>
 
+          </div>
+          <NotableStudiesShowcase activeDomain={activeDomain} />
         </div>
       </div>
     </div>
+
   );
 }

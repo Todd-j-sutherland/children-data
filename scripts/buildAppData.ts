@@ -24,7 +24,6 @@ import type { Study, HealthDomain, Finding } from '../src/types/research.ts';
 import { wls, predict, type WLSResult } from './lib/metaReg.ts';
 import { shortId } from './lib/pipeline.ts';
 import { fitSurface, type BinRow, type CellPosterior } from './lib/hierModel.ts';
-import { effectToImpact } from '../src/lib/effectSize.ts';
 
 // ── Config ──
 
@@ -705,6 +704,139 @@ for (const domain of DOMAINS) {
 
 // ── Write output ──
 
+interface NotableStudy {
+  id: string;
+  title: string;
+  year: number;
+  design: string;
+  n: number;
+  effect: number;
+  outcome: string;
+  // CI on the DISPLAY (%) scale, or null when it can't be expressed coherently.
+  ciLow: number | null;
+  ciHigh: number | null;
+  source: string;
+}
+
+const notableStudies: Record<string, NotableStudy[]> = {};
+const TITLE_REGEX = /screen|televis|\btv\b|video ?gam|smartphone|mobile|tablet|internet|social media|digital|media/i;
+// Drop rows whose "outcome" is really the EXPOSURE (screen time itself), which
+// are meaningless to showcase as a finding (e.g. "−16% on high screen time").
+const EXPOSURE_OUTCOME_REGEX = /screen ?time|^(high|low|excessive|increased|daily|more|less) screen|television viewing time|tv viewing time|hours? (of|per) (screen|tv|television)/i;
+// The display scale is Cohen's d × 25. |effect| > 30 (d > 1.2) on an
+// observational screen-time association is almost always a rail-pinned or
+// miscoded value (e.g. a "correlation" reported as 1.08), not a real effect.
+const MAX_ABS_EFFECT = 30;
+
+/**
+ * Convert a finding's native CI bounds (OR / r / d scale) to the display %
+ * scale, returning [lo, hi] only when the result is coherent: both bounds
+ * convertible, the interval brackets the point effect, and it isn't absurdly
+ * wide (a sign the bounds weren't on the effect scale). Percent/none findings
+ * have no scale-comparable CI, so they return null (CI omitted in the UI).
+ */
+function displayCI(f: Finding): [number, number] | null {
+  if (f.ciLow == null || f.ciHigh == null) return null;
+  if (f.effectType !== 'oddsRatio' && f.effectType !== 'correlation' && f.effectType !== 'cohensD') return null;
+  const a = effectToImpact({ effectType: f.effectType, effectValue: f.ciLow, effectDirection: f.effectDirection });
+  const b = effectToImpact({ effectType: f.effectType, effectValue: f.ciHigh, effectDirection: f.effectDirection });
+  if (a == null || b == null) return null;
+  const lo = Math.min(a, b);
+  const hi = Math.max(a, b);
+  const effect = f.variance!;
+  const TOL = 1.5;
+  if (effect < lo - TOL || effect > hi + TOL) return null; // incoherent — bounds not on the effect scale
+  if (hi - lo > 50) return null; // implausibly wide → reject
+  if (hi - lo < 0.3) return null; // degenerate point-mass CI (parse artifact) → omit
+  return [Math.round(lo * 10) / 10, Math.round(hi * 10) / 10];
+}
+
+for (const domain of DOMAINS) {
+  notableStudies[domain] = [];
+
+  const qualifyingFindings: Array<{ study: Study; finding: Finding; n: number; absVar: number }> = [];
+
+  for (const s of allStudies) {
+    if (!s.fullTextSource || s.fullTextSource === 'abstract') continue;
+    if (s.studyDesign === 'other') continue;
+    if (!s.title || !TITLE_REGEX.test(s.title)) continue;
+    if (!s.findings) continue;
+
+    let bestFinding: { study: Study; finding: Finding; n: number; absVar: number } | null = null;
+
+    for (const f of s.findings) {
+      if (f.domain !== domain) continue;
+      if (f.variance === null || f.variance === undefined) continue;
+      const absVar = Math.abs(f.variance);
+      if (absVar > MAX_ABS_EFFECT) continue; // drop rail-pinned / miscoded outliers
+      if (absVar < 1) continue; // drop ~null findings (not a "notable" headline)
+      if (f.ciLow === null || f.ciLow === undefined) continue;
+      if (f.outcome && EXPOSURE_OUTCOME_REGEX.test(f.outcome)) continue; // outcome is really the exposure
+
+      const n = f.sampleSize || s.sampleSize || 0;
+      if (n < 200 || n > 500000) continue;
+
+      if (!bestFinding || absVar > bestFinding.absVar) {
+        bestFinding = { study: s, finding: f, n, absVar };
+      }
+    }
+
+    if (bestFinding) {
+      qualifyingFindings.push(bestFinding);
+    }
+  }
+
+  qualifyingFindings.sort((a, b) => {
+    const scoreA = a.study.citationScore || 0;
+    const scoreB = b.study.citationScore || 0;
+    if (scoreA !== scoreB) return scoreB - scoreA;
+    return b.n - a.n;
+  });
+
+  notableStudies[domain] = qualifyingFindings.slice(0, 4).map(q => {
+    const ci = displayCI(q.finding);
+    return {
+      id: q.study.id,
+      title: q.study.title,
+      year: q.study.publicationYear || 0,
+      design: q.study.studyDesign || '',
+      n: q.n,
+      effect: q.finding.variance!,
+      outcome: q.finding.outcome || '',
+      ciLow: ci ? ci[0] : null,
+      ciHigh: ci ? ci[1] : null,
+      source: q.study.fullTextSource || '',
+    };
+  });
+}
+
+// Hero / header stats — computed once from the corpus so the UI never displays
+// a hardcoded or drifting number.
+let totalFindings = 0;
+let studiesWithCI = 0;
+let yearMin = Infinity;
+let yearMax = 0;
+for (const s of allStudies) {
+  if (s.findings) {
+    totalFindings += s.findings.length;
+    if (s.findings.some((f) => f.ciLow != null)) studiesWithCI++;
+  }
+  const y = s.publicationYear;
+  if (typeof y === 'number' && y > 1900 && y <= 2100) {
+    yearMin = Math.min(yearMin, y);
+    yearMax = Math.max(yearMax, y);
+  }
+}
+const metaStats = {
+  totalStudies: allStudies.length,
+  totalFindings,
+  studiesWithCI,
+  yearMin: Number.isFinite(yearMin) ? yearMin : 0,
+  yearMax,
+  yearSpan: Number.isFinite(yearMin) ? yearMax - yearMin : 0,
+  generatedAt: new Date().toISOString(),
+};
+
 const appData = {
   cards: cardsMap,
   barRange: barRangeMap,
@@ -716,10 +848,8 @@ const appData = {
   surface,
   surfaceMeta,
   dosePoints,
-  meta: {
-    totalStudies: allStudies.length,
-    generatedAt: new Date().toISOString(),
-  },
+  notableStudies,
+  meta: metaStats,
 };
 
 console.log('Writing appData.json…');
