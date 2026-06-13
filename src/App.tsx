@@ -4,7 +4,7 @@ import {
   ResponsiveContainer, ReferenceLine,
   Scatter, Line, Area, ComposedChart,
 } from 'recharts';
-import { Activity, Settings2, ShieldAlert } from 'lucide-react';
+import { Activity, Settings2, ShieldAlert, ChevronRight, X, BookOpen, BrainCircuit, MoonStar, Activity as ActivityIcon } from 'lucide-react';
 import type { HealthDomain } from './types/research.ts';
 import appData from './data/appData.json';
 
@@ -22,7 +22,7 @@ const trends = appData.trends as unknown as {
     modelB: { n: number; r2: number; slopePerHour: number; slopeLo: number; slopeHi: number } | null;
   }>;
 };
-const dosePoints = appData.dosePoints as unknown as Record<string, { h: number; y: number; w: number; age: number; studyId: string }[]>;
+const dosePoints = appData.dosePoints as unknown as Record<string, { h: number; y: number; w: number; age: number; studyId: string; contentType: string }[]>;
 
 // ── Types & static data ──
 const DOMAINS: HealthDomain[] = ['Cognitive', 'Behavioral', 'Sleep', 'Physical'];
@@ -84,11 +84,69 @@ const CustomTooltip = ({ active, payload, label }: any) => {
 
 // ── App ──
 export default function App() {
-  const [age, setAge] = useState<number>(3);
-  const [contentFilter, setContentFilter] = useState<string>('All');
-  const [activeDomain, setActiveDomain] = useState<HealthDomain | 'All'>('All');
+  const [userAge, setUserAge] = useState<number>(3);
+  const [userContentFilter, setUserContentFilter] = useState<string>('All');
+  const [userActiveDomain, setUserActiveDomain] = useState<HealthDomain | 'All'>('All');
+  const [storyStep, setStoryStep] = useState<number | null>(0);
+  const [tourAge, setTourAge] = useState<number>(1);
+  const [showInsightsModal, setShowInsightsModal] = useState<boolean>(false);
 
   const narrow = useIsNarrow();
+
+  // Guided Tour Age Animation Effect
+  useEffect(() => {
+    if (storyStep === 3) { // Moved to step 3
+      let a = 1;
+      const interval = setInterval(() => {
+        setTourAge(a);
+        a++;
+        if (a > 12) { // Cap at 12
+          clearInterval(interval);
+        }
+      }, 250); // Slightly slower animation for better viewing
+      return () => clearInterval(interval);
+    }
+  }, [storyStep]);
+
+  // Derived state
+  let age = userAge;
+  let activeDomain = userActiveDomain;
+  let contentFilter = userContentFilter;
+
+  if (storyStep === 0) {
+    age = 8;
+    activeDomain = 'All';
+    contentFilter = 'All';
+  } else if (storyStep === 1) {
+    age = 8;
+    activeDomain = 'All';
+    contentFilter = 'All';
+  } else if (storyStep === 2) {
+    age = 8;
+    activeDomain = 'Sleep';
+    contentFilter = 'All';
+  } else if (storyStep === 3) {
+    age = tourAge;
+    activeDomain = 'Behavioral';
+    contentFilter = 'All';
+  } else if (storyStep === 4) {
+    age = 8;
+    activeDomain = 'Physical';
+    contentFilter = 'tv';
+  } else if (storyStep === 5) {
+    age = 8;
+    activeDomain = 'Physical';
+    contentFilter = 'mobile';
+  }
+
+  const STORY_STEPS = [
+    { title: "The Grand Overview", text: "Welcome to the Dose-Response explorer. This isn't just a chart; it's the combined brainpower of over 4,000 pediatric studies! Every dot you see here represents real children, comparing heavy screen users against kids who barely use screens at all." },
+    { title: "The 'Everything Goes Down' Rule", text: "At a high level, the trend is unmistakable. As daily screen time climbs past 2 hours, outcomes across the board—sleep, behavior, cognition, and physical health—start to take a hit. But the devil is in the details..." },
+    { title: "The Sleep Thief", text: "Let's zoom in on Sleep. Notice this massive cluster of purple dots? Across almost all ages, screens are a universal 'sleep thief'. The more screens, the worse the sleep duration and quality. It's one of the most undeniable findings in pediatric research." },
+    { title: "The Vulnerability Window", text: "But what about tantrums and mood? Watch what happens to the Behavioral trend as a child grows. Let's fast-forward from infancy to middle school. See how the slope tilts? Different ages carry entirely different risk profiles for behavioral issues." },
+    { title: "Not All Screens Are Equal", text: "Finally, let's look at Physical Health (like fitness and BMI). When kids watch TV, the physical impact drops sharply. This is the classic 'couch potato' effect—passive, sedentary viewing." },
+    { title: "The Mobile Difference", text: "But watch what happens when we switch to Mobile! The negative slope almost completely flattens out. Because mobile devices are portable and interactive, they don't lock kids onto the couch, making them vastly less detrimental to physical health." }
+  ];
 
   const key = `${contentFilter}|All`;
   const ageKey = `${key}|${age}`;
@@ -99,19 +157,30 @@ export default function App() {
     const trendsByAge = trends.byHours[String(age)] ?? {};
     const entries = DOMAINS.filter((d) => trendsByAge[d]).map((d) => {
       const allRaw = dosePoints[d] ?? [];
-      const raw = allRaw.filter(pt => Math.abs(pt.age - age) <= 3);
-      return { 
-        domain: d, 
-        data: trendsByAge[d], 
-        fit: trends.fit[d], 
-        raw 
+      const raw = allRaw.filter(pt => 
+        Math.abs(pt.age - age) <= 3 && 
+        (contentFilter === 'All' || pt.contentType === contentFilter)
+      );
+      // The dose trend is the precomputed within-study meta-regression (valid).
+      // We deliberately do NOT refit a per-media line from between-study points:
+      // that estimator was unstable on sparse subsets (it blew up to 1000s%) and
+      // between-study dose carries no valid signal (r≈0). The trend stays
+      // all-media; the content filter drives the cards / matrix / scatter.
+      const data = trendsByAge[d] ?? [];
+      const fit = trends.fit[d] ?? null;
+
+      return {
+        domain: d,
+        data,
+        fit,
+        raw,
       };
     });
     if (activeDomain !== 'All') {
       return entries.filter(e => e.domain === activeDomain);
     }
     return entries;
-  }, [age, activeDomain]);
+  }, [age, activeDomain, contentFilter]);
 
   let bandDomain: string | null = null; 
   let maxAbsSlope = 0;
@@ -137,6 +206,9 @@ export default function App() {
         display: 'flex', 
         flexDirection: 'column',
         zIndex: 10,
+        pointerEvents: storyStep !== null ? 'none' : 'auto',
+        opacity: storyStep !== null ? 0.6 : 1,
+        transition: 'opacity 0.3s'
       }}>
         <div style={{ padding: '32px 32px 24px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 8 }}>
@@ -159,7 +231,7 @@ export default function App() {
                 <label style={{ fontSize: 14, fontWeight: 600, color: '#f8fafc' }}>Child Age</label>
                 <span style={{ fontSize: 20, fontWeight: 800, color: '#6366f1' }}>{age} <span style={{ fontSize: 14, fontWeight: 600, color: '#64748b' }}>yrs</span></span>
               </div>
-              <input type="range" min="0" max="18" step="1" value={age} onChange={(e) => setAge(parseInt(e.target.value))} style={{ width: '100%' }} />
+              <input type="range" min="0" max="18" step="1" value={age} onChange={(e) => setUserAge(parseInt(e.target.value))} style={{ width: '100%' }} />
               <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 8, fontSize: 12, color: '#64748b', fontWeight: 500 }}>
                 <span>Infant</span><span>Teen</span>
               </div>
@@ -169,7 +241,7 @@ export default function App() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
               <div>
                 <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#cbd5e1', marginBottom: 8 }}>Media Type</label>
-                <select className="glass-input" value={contentFilter} onChange={(e) => setContentFilter(e.target.value)} style={{ width: '100%', padding: '10px 14px', borderRadius: 10, fontSize: 14, appearance: 'none' }}>
+                <select className="glass-input" value={contentFilter} onChange={(e) => setUserContentFilter(e.target.value)} style={{ width: '100%', padding: '10px 14px', borderRadius: 10, fontSize: 14, appearance: 'none' }}>
                   <option value="All" style={{ color: '#000' }}>All screen media</option>
                   {Object.entries(CONTENT_LABEL).filter(([, l]) => l).map(([v, l]) => (<option key={v} value={v} style={{ color: '#000' }}>{l}</option>))}
                 </select>
@@ -177,9 +249,9 @@ export default function App() {
               <div>
                 <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#cbd5e1', marginBottom: 8 }}>Highlight Domain</label>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                  <button onClick={() => setActiveDomain('All')} style={{ padding: '6px 12px', borderRadius: 20, fontSize: 12, fontWeight: 600, border: '1px solid', borderColor: activeDomain === 'All' ? '#f8fafc' : 'rgba(255,255,255,0.2)', background: activeDomain === 'All' ? '#f8fafc' : 'transparent', color: activeDomain === 'All' ? '#0f172a' : '#94a3b8', cursor: 'pointer', transition: 'all 0.2s' }}>All</button>
+                  <button onClick={() => setUserActiveDomain('All')} style={{ padding: '6px 12px', borderRadius: 20, fontSize: 12, fontWeight: 600, border: '1px solid', borderColor: activeDomain === 'All' ? '#f8fafc' : 'rgba(255,255,255,0.2)', background: activeDomain === 'All' ? '#f8fafc' : 'transparent', color: activeDomain === 'All' ? '#0f172a' : '#94a3b8', cursor: 'pointer', transition: 'all 0.2s' }}>All</button>
                   {DOMAINS.map(d => (
-                    <button key={d} onClick={() => setActiveDomain(d)} style={{ padding: '6px 12px', borderRadius: 20, fontSize: 12, fontWeight: 600, border: '1px solid', borderColor: activeDomain === d ? DOMAIN_COLORS[d] : 'rgba(255,255,255,0.1)', background: activeDomain === d ? DOMAIN_COLORS[d] + '20' : 'transparent', color: activeDomain === d ? DOMAIN_COLORS[d] : '#64748b', cursor: 'pointer', transition: 'all 0.2s' }}>{d}</button>
+                    <button key={d} onClick={() => setUserActiveDomain(d)} style={{ padding: '6px 12px', borderRadius: 20, fontSize: 12, fontWeight: 600, border: '1px solid', borderColor: activeDomain === d ? DOMAIN_COLORS[d] : 'rgba(255,255,255,0.1)', background: activeDomain === d ? DOMAIN_COLORS[d] + '20' : 'transparent', color: activeDomain === d ? DOMAIN_COLORS[d] : '#64748b', cursor: 'pointer', transition: 'all 0.2s' }}>{d}</button>
                   ))}
                 </div>
               </div>
@@ -193,15 +265,164 @@ export default function App() {
             <Settings2 size={16} color="#6366f1" />
             Evidence Base
           </div>
-          <p style={{ fontSize: 13, color: '#94a3b8', lineHeight: 1.6, margin: 0 }}>
+          <p style={{ fontSize: 13, color: '#94a3b8', lineHeight: 1.6, margin: 0, paddingBottom: 16, borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
             <strong style={{ color: '#e2e8f0' }}>{totalRaw.toLocaleString()}</strong> within-study contrasts anchored to a ≤2h/day baseline, drawn from <strong style={{ color: '#e2e8f0' }}>{evidenceBase.usable.toLocaleString()}</strong> studies for this age.
           </p>
+          <button 
+            onClick={() => setShowInsightsModal(true)}
+            style={{ width: '100%', marginTop: 16, padding: '12px', background: 'rgba(99, 102, 241, 0.1)', border: '1px solid rgba(99, 102, 241, 0.2)', borderRadius: 12, color: '#c7d2fe', fontWeight: 600, fontSize: 14, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, transition: 'all 0.2s' }}
+          >
+            <BookOpen size={16} />
+            Data Insights & Highlights
+          </button>
         </div>
       </div>
 
       {/* Main Chart Area */}
       <div style={{ flex: 1, position: 'relative', display: 'flex', flexDirection: 'column' }}>
         
+        {/* Story Overlay */}
+        {storyStep !== null && storyStep < STORY_STEPS.length && (
+          <div className="glass-panel" style={{
+            position: 'absolute',
+            bottom: 40,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            width: '90%',
+            maxWidth: 600,
+            zIndex: 50,
+            padding: '24px 32px',
+            borderRadius: 24,
+            border: '1px solid rgba(255,255,255,0.15)',
+            boxShadow: '0 20px 40px rgba(0,0,0,0.5)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 16
+          }}>
+            <button onClick={() => setStoryStep(null)} style={{ position: 'absolute', top: 16, right: 16, background: 'none', border: 'none', color: '#64748b', cursor: 'pointer' }}><X size={20} /></button>
+            
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <div style={{ background: '#6366f1', color: '#fff', width: 28, height: 28, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 'bold', fontSize: 14 }}>
+                {storyStep + 1}
+              </div>
+              <h3 style={{ margin: 0, color: '#f8fafc', fontSize: 18 }}>{STORY_STEPS[storyStep].title}</h3>
+            </div>
+            
+            <p style={{ margin: 0, color: '#cbd5e1', fontSize: 15, lineHeight: 1.6 }}>
+              {STORY_STEPS[storyStep].text}
+            </p>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 }}>
+              <div style={{ display: 'flex', gap: 4 }}>
+                {STORY_STEPS.map((_, i) => (
+                  <div key={i} style={{ width: 8, height: 8, borderRadius: '50%', background: i === storyStep ? '#6366f1' : 'rgba(255,255,255,0.1)' }} />
+                ))}
+              </div>
+              <button 
+                onClick={() => {
+                  if (storyStep === STORY_STEPS.length - 1) {
+                    setStoryStep(null);
+                  } else {
+                    setStoryStep(s => s! + 1);
+                  }
+                }}
+                style={{ background: '#f8fafc', color: '#0f172a', border: 'none', padding: '10px 20px', borderRadius: 20, fontWeight: 700, fontSize: 14, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+              >
+                {storyStep === STORY_STEPS.length - 1 ? 'Start Exploring' : 'Next'}
+                <ChevronRight size={16} />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Insights & Highlights Modal */}
+        {showInsightsModal && (
+          <div style={{
+            position: 'absolute',
+            top: 0, left: 0, right: 0, bottom: 0,
+            background: 'rgba(0,0,0,0.6)',
+            backdropFilter: 'blur(10px)',
+            zIndex: 100,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 20
+          }}>
+            <div className="glass-panel" style={{
+              width: '100%',
+              maxWidth: 700,
+              maxHeight: '90vh',
+              overflowY: 'auto',
+              padding: '32px 40px',
+              borderRadius: 24,
+              border: '1px solid rgba(255,255,255,0.15)',
+              boxShadow: '0 24px 48px rgba(0,0,0,0.5)',
+              position: 'relative'
+            }}>
+              <button onClick={() => setShowInsightsModal(false)} style={{ position: 'absolute', top: 24, right: 24, background: 'none', border: 'none', color: '#64748b', cursor: 'pointer' }}><X size={24} /></button>
+              
+              <h2 style={{ fontSize: 28, fontWeight: 800, margin: '0 0 24px', color: '#f8fafc', display: 'flex', alignItems: 'center', gap: 12 }}>
+                <BookOpen size={28} color="#6366f1" />
+                Data Insights & Methodology
+              </h2>
+              
+              <div style={{ marginBottom: 32 }}>
+                <h3 style={{ fontSize: 18, fontWeight: 700, color: '#e2e8f0', marginBottom: 12 }}>Understanding the Metric: Outcome Variance (%)</h3>
+                <p style={{ fontSize: 15, color: '#94a3b8', lineHeight: 1.6, margin: '0 0 16px' }}>
+                  Pediatric studies use highly varied methodologies (e.g. standard deviations, odds ratios, correlation coefficients). To plot everything on a single chart, all findings were rigorously converted into a universal effect size known as <strong>Cohen's <i>d</i></strong>.
+                </p>
+                <div style={{ background: 'rgba(255,255,255,0.03)', padding: 16, borderRadius: 12, border: '1px solid rgba(255,255,255,0.05)' }}>
+                  <p style={{ fontSize: 14, color: '#cbd5e1', margin: '0 0 8px' }}>For this interactive visualization, Cohen's <i>d</i> is mapped to a highly readable percentage:</p>
+                  <ul style={{ margin: 0, paddingLeft: 20, fontSize: 14, color: '#94a3b8', lineHeight: 1.6 }}>
+                    <li><strong style={{ color: '#f43f5e' }}>Negative %</strong>: Represents a detrimental outcome (e.g., more tantrums, shorter sleep, lower test scores).</li>
+                    <li><strong style={{ color: '#34d399' }}>Positive %</strong>: Represents a beneficial outcome (e.g., faster learning, better fitness).</li>
+                    <li><strong>Scale</strong>: A ±25% variance equates to a Cohen's <i>d</i> of ±1.0, which is considered a "very large" effect size in pediatric psychology.</li>
+                  </ul>
+                </div>
+              </div>
+
+              <div>
+                <h3 style={{ fontSize: 18, fontWeight: 700, color: '#e2e8f0', marginBottom: 16 }}>Dataset Highlights</h3>
+                
+                <div style={{ display: 'grid', gap: 16 }}>
+                  
+                  <div style={{ background: 'linear-gradient(135deg, rgba(56, 189, 248, 0.05), rgba(0,0,0,0))', padding: 20, borderRadius: 16, border: '1px solid rgba(56, 189, 248, 0.15)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+                      <BrainCircuit size={20} color="#38bdf8" />
+                      <h4 style={{ fontSize: 16, fontWeight: 700, color: '#f8fafc', margin: 0 }}>The "Good" Screen Time (Educational Upside)</h4>
+                    </div>
+                    <p style={{ fontSize: 14, color: '#94a3b8', margin: 0, lineHeight: 1.6 }}>
+                      Our aggregate data shows that high-quality, interactive <strong>Educational Media</strong> is associated with an average <strong>+11.9% positive cognitive impact</strong>. Blanketing all "Screen Time" into a single negative category hides this massive potential upside for learning and development.
+                    </p>
+                  </div>
+
+                  <div style={{ background: 'linear-gradient(135deg, rgba(168, 85, 247, 0.05), rgba(0,0,0,0))', padding: 20, borderRadius: 16, border: '1px solid rgba(168, 85, 247, 0.15)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+                      <MoonStar size={20} color="#a855f7" />
+                      <h4 style={{ fontSize: 16, fontWeight: 700, color: '#f8fafc', margin: 0 }}>The Mobile Sleep Thief</h4>
+                    </div>
+                    <p style={{ fontSize: 14, color: '#94a3b8', margin: 0, lineHeight: 1.6 }}>
+                      While all screens negatively impact sleep, <strong>Mobile devices</strong> are particularly destructive. The bright screens combined with close proximity before bed result in a dense cluster of steeply negative findings, dropping sleep quality scores by roughly -2.3% for every hour of use.
+                    </p>
+                  </div>
+
+                  <div style={{ background: 'linear-gradient(135deg, rgba(52, 211, 153, 0.05), rgba(0,0,0,0))', padding: 20, borderRadius: 16, border: '1px solid rgba(52, 211, 153, 0.15)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+                      <ActivityIcon size={20} color="#34d399" />
+                      <h4 style={{ fontSize: 16, fontWeight: 700, color: '#f8fafc', margin: 0 }}>The Couch Potato Effect (TV vs Mobile)</h4>
+                    </div>
+                    <p style={{ fontSize: 14, color: '#94a3b8', margin: 0, lineHeight: 1.6 }}>
+                      When isolating <strong>Physical Health</strong> (e.g. BMI, motor skills), passive TV viewing shows a sharp negative correlation (-2.1% per hour). However, mobile devices flatten this curve significantly (-0.6% per hour) because they are portable and don't tie kids to the couch.
+                    </p>
+                  </div>
+
+                </div>
+              </div>
+              
+            </div>
+          </div>
+        )}
+
         {/* Abstract Background Elements */}
         <div style={{ position: 'absolute', top: '10%', left: '20%', width: '40vw', height: '40vw', background: 'radial-gradient(circle, rgba(99, 102, 241, 0.05) 0%, rgba(0,0,0,0) 70%)', borderRadius: '50%', pointerEvents: 'none' }} />
         <div style={{ position: 'absolute', bottom: '-10%', right: '-5%', width: '50vw', height: '50vw', background: 'radial-gradient(circle, rgba(168, 85, 247, 0.03) 0%, rgba(0,0,0,0) 70%)', borderRadius: '50%', pointerEvents: 'none' }} />

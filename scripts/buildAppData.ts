@@ -608,7 +608,7 @@ for (const domain of DOMAINS) {
 
 console.log('\nFitting hierarchical surface model…');
 
-const anchoredRows: Record<string, BinRow[]> = {};
+const anchoredRows: Record<string, (BinRow & { contentType: string })[]> = {};
 for (const d of DOMAINS) anchoredRows[d] = [];
 
 for (const study of allStudies) {
@@ -637,7 +637,14 @@ for (const study of allStudies) {
 
       const h = (bin.lowH + (bin.highH >= 90 ? 6 : bin.highH)) / 2;
       const sw = Math.sqrt(Math.max(1, bin.sampleSize));
-      anchoredRows[domain].push({ y: impact, h, age, weight: sw });
+      
+      const ct = f.contentType && f.contentType !== 'unspecified'
+        ? f.contentType
+        : study.contentType && study.contentType !== 'unspecified'
+          ? study.contentType
+          : 'unspecified';
+
+      anchoredRows[domain].push({ y: impact, h, age, weight: sw, contentType: ct });
     }
   }
 }
@@ -647,7 +654,7 @@ for (const d of DOMAINS) {
 }
 
 // ── Dose-response scatter points (within-study contrasts only, cleaned) ──
-const dosePoints: Record<string, { h: number; y: number; w: number; age: number; studyId: string }[]> = {};
+const dosePoints: Record<string, { h: number; y: number; w: number; age: number; studyId: string; contentType: string }[]> = {};
 for (const d of DOMAINS) dosePoints[d] = [];
 
 // Use ONLY anchored within-study dose-bin contrasts — these are like-for-like.
@@ -656,7 +663,7 @@ for (const d of DOMAINS) {
   for (const r of anchoredRows[d]) {
     if (r.y <= -99 || r.y >= 99) continue; // skip clamped fabrications
     if (r.h <= 0 || r.h > 16) continue;    // skip impossible hours
-    dosePoints[d].push({ h: r.h, y: r.y, age: r.age, w: Math.min(8, Math.max(1, Math.round(Math.sqrt(r.weight)))), studyId: '' });
+    dosePoints[d].push({ h: r.h, y: r.y, age: r.age, contentType: r.contentType, w: Math.min(8, Math.max(1, Math.round(Math.sqrt(r.weight)))), studyId: '' });
   }
 }
 console.log(`  Dose points (cleaned): C=${dosePoints.Cognitive?.length ?? 0} B=${dosePoints.Behavioral?.length ?? 0} S=${dosePoints.Sleep?.length ?? 0} P=${dosePoints.Physical?.length ?? 0}`);
