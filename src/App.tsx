@@ -154,63 +154,101 @@ const DoseResponseChart = memo(function DoseResponseChart({ data }: { data: Reco
   );
 });
 
-// ── DoseAgeGrid ──
+// ── DoseMatrix — 4-panel age×hours heatmap ──
 
-const DoseAgeGrid = memo(function DoseAgeGrid({
-  gridData, age, screenTime, onCellClick,
+const DoseMatrix = memo(function DoseMatrix({
+  gridData, onCellClick, narrow,
 }: {
   gridData: NonNullable<typeof grid[string]>;
-  age: number; screenTime: number;
-  onCellClick?: (label: string, ids: string[]) => void;
+  onCellClick?: (label: string, ids: string[], total: number) => void;
+  narrow: boolean;
 }) {
-  const [domain, setDomain] = useState<HealthDomain>('Behavioral');
-  const cells = gridData.domains[domain] ?? [];
-  const totalN = gridData.studyCount;
-  const measuredN = gridData.measuredBins;
-  const activeAgeRow = AGE_BANDS.findIndex(([lo, hi]) => age >= lo && age < hi);
-  const activeHourCol = HOUR_BINS.findIndex(([lo, hi]) => screenTime >= lo && screenTime < hi);
-  const idsGrid = gridData.cellStudyIds?.[domain] ?? [];
-
   return (
     <div style={s.chartCard}>
-      <h2 style={s.cardTitle}>Dose × Age Detail</h2>
-      <p style={s.caption}>Estimated effect per age band and daily-hours bin. Click any cell for its evidence.</p>
-      <p style={{ fontSize: 11, color: '#94a3b8', margin: '0 0 10px 0' }}>
-        Cells marked ■ are measured from dose-bin studies{measuredN > 0 ? ` (${measuredN} points available)` : ''}; △ are extrapolated from {totalN} per-hour slope studies.
+      <h2 style={s.cardTitle}>Screen Time × Age — Outcome Severity by Domain</h2>
+      <p style={{ ...s.caption, marginBottom: 4 }}>
+        Each cell = the median effect of that screen-time band vs a low-use baseline
+        (≤1–2h/day), for studies of children that age. Anchored, n-gated (≥5),
+        exploratory — observational, not causal. Grey = too few studies.
       </p>
-      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
-        {DOMAINS.map((d) => (<button key={d} onClick={() => setDomain(d)} style={{ ...s.filterBtn, background: domain === d ? DOMAIN_COLORS[d] : '#f1f5f9', color: domain === d ? '#fff' : '#64748b' }}>{d}</button>))}
+
+      <div style={{
+        display: 'grid',
+        gridTemplateColumns: narrow ? '1fr' : '1fr 1fr',
+        gap: 16,
+      }}>
+        {DOMAINS.map((domain) => {
+          const cells = gridData.domains[domain] ?? [];
+          const idsGrid = gridData.cellStudyIds?.[domain] ?? [];
+          return (
+            <div key={domain} style={{ background: '#fff', borderRadius: 12, padding: 12, border: '1px solid #e2e8f0' }}>
+              <div style={{ fontWeight: 700, fontSize: 13, color: DOMAIN_COLORS[domain], marginBottom: 8 }}>{domain}</div>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 10 }}>
+                <thead>
+                  <tr>
+                    <th style={{ ...s.gridHeadCell, textAlign: 'left', fontSize: 10 }}>Age\\h</th>
+                    {HOUR_BINS.map((h, ci) => (
+                      <th key={ci} style={{ ...s.gridHeadCell, fontSize: 10 }}>{hourBinLabel(h)}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {cells.map((row, ri) => (
+                    <tr key={ri}>
+                      <td style={{ ...s.gridCell, textAlign: 'left', fontWeight: 600, color: '#475569', fontSize: 10 }}>
+                        {ageBandLabel(AGE_BANDS[ri])}
+                      </td>
+                      {row.map((cell, ci) => {
+                        const cellIds = Array.isArray(idsGrid[ri]?.[ci]) ? idsGrid[ri][ci] as unknown as string[] : [];
+                        const hasData = cell.value !== null && cell.source === 'measured';
+                        const bg = hasData
+                          ? cell.value! <= -30 ? '#dc2626' : cell.value! <= -15 ? '#ef4444' : cell.value! <= -5 ? '#f97316' : cell.value! < 0 ? '#f59e0b' : cell.value! === 0 ? '#94a3b8' : '#10b981'
+                          : '#f1f5f9';
+                        const textColor = hasData && cell.value! <= -5 ? '#fff' : '#475569';
+                        const clickable = hasData && cellIds.length > 0;
+                        return (
+                          <td
+                            key={ci}
+                            onClick={() => {
+                              if (clickable && onCellClick) onCellClick(
+                                `${domain} · ${ageBandLabel(AGE_BANDS[ri])} × ${hourBinLabel(HOUR_BINS[ci])}`,
+                                cellIds, cell.n ?? 0,
+                              );
+                            }}
+                            style={{
+                              ...s.gridCell, padding: '4px 6px', fontSize: 10,
+                              background: bg, color: textColor, borderRadius: 4,
+                              cursor: clickable ? 'pointer' : undefined,
+                              transition: 'opacity 0.15s',
+                            }}
+                            onMouseEnter={(e) => { if (clickable) (e.target as HTMLElement).style.opacity = '0.85'; }}
+                            onMouseLeave={(e) => { if (clickable) (e.target as HTMLElement).style.opacity = '1'; }}
+                          >
+                            {!hasData ? '—' : <><span style={{ fontWeight: 700 }}>{cell.value! > 0 ? '+' : ''}{cell.value!.toFixed(0)}%</span><div style={{ fontSize: 8, opacity: 0.7 }}>n={cell.n}</div></>}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          );
+        })}
       </div>
-      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
-        <thead><tr>
-          <th style={{ ...s.gridHeadCell, textAlign: 'left' }}>Age \ hrs</th>
-          {HOUR_BINS.map((h, ci) => (<th key={ci} style={{ ...s.gridHeadCell, background: ci === activeHourCol ? '#eef2ff' : undefined }}>{hourBinLabel(h)}</th>))}
-          <th style={{ ...s.gridHeadCell, textAlign: 'left', color: '#94a3b8' }}>other measures</th>
-        </tr></thead>
-        <tbody>
-          {cells.map((row, ri) => {
-            const note = gridData.nativeNotes[domain] ?? null;
-            const rowActive = ri === activeAgeRow;
-            return (<tr key={ri} style={{ background: rowActive ? '#f8fafc' : undefined }}>
-              <td style={{ ...s.gridCell, textAlign: 'left', fontWeight: 700, color: '#475569' }}>{ageBandLabel(AGE_BANDS[ri])}</td>
-              {row.map((cell, ci) => {
-                const active = rowActive && ci === activeHourCol;
-                const cellIds = idsGrid[ri]?.[ci] ?? [];
-                const hasIds = Array.isArray(cellIds) && cellIds.length > 0;
-                return (<td key={ci} style={{ ...s.gridCell, outline: active ? '2px solid #4f46e5' : undefined, background: cell.value === null ? '#fafafa' : undefined, cursor: hasIds && onCellClick ? 'pointer' : undefined, border: hasIds ? '1px solid transparent' : undefined }}
-                  onClick={() => { if (hasIds && onCellClick) onCellClick(`${domain} · ${ageBandLabel(AGE_BANDS[ri])} × ${hourBinLabel(HOUR_BINS[ci])}`, cellIds); }}
-                  onMouseEnter={(e) => { if (hasIds) (e.target as HTMLElement).style.borderColor = '#4f46e5'; }}
-                  onMouseLeave={(e) => { if (hasIds) (e.target as HTMLElement).style.borderColor = 'transparent'; }}
-                >
-                  {cell.value === null ? (<span style={{ color: '#cbd5e1' }}>—</span>) : (<span style={{ color: severityColor(cell.value), fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{cell.value > 0 ? '+' : ''}{cell.value}% <span style={{ color: '#94a3b8', fontWeight: 400, fontSize: 10 }}> {cell.source === 'measured' ? '■' : '△'}{cell.n}</span></span>)}
-                </td>);
-              })}
-              <td style={{ ...s.gridCell, textAlign: 'left', color: '#94a3b8', fontSize: 11 }}>{note || ''}</td>
-            </tr>);
-          })}
-        </tbody>
-      </table>
-      <p style={{ fontSize: 10, color: '#94a3b8', margin: '10px 0 0 0' }}>■n = measured; △n = extrapolated. Highlighted cell = your selection.</p>
+
+      {/* Color legend */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 12, fontSize: 10, color: '#94a3b8' }}>
+        <span>Worse ←</span>
+        {[['#dc2626','≤-30%'],['#ef4444','-30..-15'],['#f97316','-15..-5'],['#f59e0b','-5..0'],['#94a3b8','0'],['#10b981','>0']].map(([color, label]) => (
+          <span key={color as string} style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
+            <span style={{ display: 'inline-block', width: 14, height: 14, borderRadius: 3, background: color as string }} />
+            <span>{label}</span>
+          </span>
+        ))}
+        <span>→ Better</span>
+        <span style={{ marginLeft: 8 }}>| Grey = insufficient data</span>
+      </div>
     </div>
   );
 });
@@ -502,8 +540,8 @@ export default function App() {
               );
             })()}
 
-            {/* Dose × Age grid */}
-            {gridData && <DoseAgeGrid gridData={gridData} age={age} screenTime={screenTime} onCellClick={(label, ids) => showProvenance(label, ids, ids.length)} />}
+            {/* Dose Matrix — 4-panel anchored heatmap */}
+            {gridData && <DoseMatrix gridData={gridData} onCellClick={showProvenance} narrow={narrow} />}
 
             {/* Dose-Response scatter */}
             <DoseResponseChart data={scatterData} />

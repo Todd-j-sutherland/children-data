@@ -1,6 +1,9 @@
 /**
- * Age × screen-time-hours dose grid.
+ * Age × screen-time-hours dose grid — anchored to a common ≤2h baseline.
  *
+ * All measured cells are computed ONLY from dose-bins whose reference category
+ * is ≤2h/day, ensuring like-for-like comparison (eliminates the composition-
+ * artifact "recovery at 4h+"). Cells require ≥5 distinct anchored bins.
  * When a study reports effects across discrete screen-time categories (doseBins),
  * those MEASURED estimates are preferred over the linear per-hour-slope
  * extrapolation. Cells backed by ≥2 doseBins show ■ (measured); cells that fall
@@ -27,7 +30,7 @@ export const ageBandLabel = ([lo, hi]: [number, number]) => `${lo}–${hi}y`;
 export const hourBinLabel = ([lo, hi]: [number, number]) => `${lo}–${hi}h`;
 const binMidpoint = ([lo, hi]: [number, number]) => (lo + hi) / 2;
 
-const MIN_STUDIES_CELL = 2;
+const MIN_STUDIES_CELL = 5;
 
 interface PerHourStudy {
   domain: HealthDomain;
@@ -98,6 +101,9 @@ function isUsableBin(study: Study, bin: DoseBin): boolean {
   if (!study.fullTextSource || study.fullTextSource === 'abstract') return false;
   if (bin.lowH === bin.highH) return false;
   if (bin.lowH <= 0 && bin.highH >= 90) return false;
+  // Anchor to a common low-screen-time baseline (reference ≤2h/day)
+  if (bin.refLowH == null || bin.refHighH == null) return false;
+  if (bin.refHighH > 2) return false;
   return true;
 }
 
