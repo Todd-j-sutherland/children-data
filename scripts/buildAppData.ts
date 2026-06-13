@@ -23,6 +23,8 @@ import {
 import type { Study, HealthDomain, Finding } from '../src/types/research.ts';
 import { wls, predict, type WLSResult } from './lib/metaReg.ts';
 import { shortId } from './lib/pipeline.ts';
+import { fitSurface, type BinRow, type CellPosterior } from './lib/hierModel.ts';
+import { effectToImpact } from '../src/lib/effectSize.ts';
 
 // ── Config ──
 
@@ -522,7 +524,8 @@ for (const domain of DOMAINS) {
     const yVals: number[] = [];
     const wVals: number[] = [];
     for (const r of bRows) {
-      X.push([1, r.age - 6, r.h]);
+      // Interaction model through origin: y = b0*h + b1*(ageC*h)
+      X.push([r.h, (r.age - 6) * r.h]);
       yVals.push(r.y);
       wVals.push(r.weight);
     }
@@ -538,9 +541,9 @@ for (const domain of DOMAINS) {
       ? {
           n: modelB.n,
           r2: modelB.r2,
-          slopePerHour: modelB.beta[2],
-          slopeLo: modelB.beta[2] - 1.96 * modelB.se[2],
-          slopeHi: modelB.beta[2] + 1.96 * modelB.se[2],
+          slopePerHour: modelB.beta[0], // beta0 is the base slope
+          slopeLo: modelB.beta[0] - 1.96 * modelB.se[0],
+          slopeHi: modelB.beta[0] + 1.96 * modelB.se[0],
         }
       : null,
   };
@@ -551,7 +554,8 @@ for (const domain of DOMAINS) {
       const ageC = age - 6;
       const hours: { h: number; y: number; lo: number; hi: number }[] = [];
       for (let h = 0; h <= 8; h += 0.5) {
-        const x0 = [1, ageC, h];
+        // Evaluate at ageC: x0 = [h, ageC*h]
+        const x0 = [h, ageC * h];
         const pred = predict(x0, modelB.beta, modelB.cov);
         hours.push({ h, y: pred.y, lo: pred.lo, hi: pred.hi });
       }
@@ -599,6 +603,99 @@ for (const domain of DOMAINS) {
   console.log(`  ${domain}: ${a} | ${b}`);
 }
 
+
+// ── Hierarchical surface model ──
+
+console.log('\nFitting hierarchical surface model…');
+
+const anchoredRows: Record<string, BinRow[]> = {};
+for (const d of DOMAINS) anchoredRows[d] = [];
+
+for (const study of allStudies) {
+  if (!study.fullTextSource || study.fullTextSource === 'abstract') continue;
+  const age = study.meanAge && study.meanAge > 0 ? study.meanAge : 0;
+  if (age <= 0) continue;
+  if (!study.findings) continue;
+
+  for (const f of study.findings) {
+    if (!f.doseBins) continue;
+    const domain = f.domain as HealthDomain;
+    if (!(DOMAINS as string[]).includes(domain)) continue;
+
+    for (const bin of f.doseBins) {
+      if (bin.lowH === bin.highH) continue;
+      if (bin.lowH <= 0 && bin.highH >= 90) continue;
+      if (bin.refLowH == null || bin.refHighH == null) continue;
+      if (bin.refHighH > 2) continue;
+
+      const impact = effectToImpact({
+        effectType: bin.effectType,
+        effectValue: bin.effectValue,
+        effectDirection: bin.effectDirection,
+      });
+      if (impact === null) continue;
+
+      const h = (bin.lowH + (bin.highH >= 90 ? 6 : bin.highH)) / 2;
+      const sw = Math.sqrt(Math.max(1, bin.sampleSize));
+      anchoredRows[domain].push({ y: impact, h, age, weight: sw });
+    }
+  }
+}
+
+for (const d of DOMAINS) {
+  console.log(`  ${d}: ${anchoredRows[d].length} anchored contrast rows`);
+}
+
+// ── Dose-response scatter points (within-study contrasts only, cleaned) ──
+const dosePoints: Record<string, { h: number; y: number; w: number; age: number; studyId: string }[]> = {};
+for (const d of DOMAINS) dosePoints[d] = [];
+
+// Use ONLY anchored within-study dose-bin contrasts — these are like-for-like.
+// Filter out clamped values (-100) and impossible hours (>16).
+for (const d of DOMAINS) {
+  for (const r of anchoredRows[d]) {
+    if (r.y <= -99 || r.y >= 99) continue; // skip clamped fabrications
+    if (r.h <= 0 || r.h > 16) continue;    // skip impossible hours
+    dosePoints[d].push({ h: r.h, y: r.y, age: r.age, w: Math.min(8, Math.max(1, Math.round(Math.sqrt(r.weight)))), studyId: '' });
+  }
+}
+console.log(`  Dose points (cleaned): C=${dosePoints.Cognitive?.length ?? 0} B=${dosePoints.Behavioral?.length ?? 0} S=${dosePoints.Sleep?.length ?? 0} P=${dosePoints.Physical?.length ?? 0}`);
+const surface: Record<string, SurfaceCell[][]> = {};
+const surfaceMeta: { tau2: Record<string, number>; generatedAt: string } = { tau2: {}, generatedAt: new Date().toISOString() };
+
+for (const domain of DOMAINS) {
+  const rows = anchoredRows[domain];
+  let posteriors: CellPosterior[][];
+  if (rows.length < 10) {
+    posteriors = [[], [], [], []];
+  } else {
+    try {
+      posteriors = fitSurface(rows);
+    } catch (err) {
+      console.warn(`  ${domain}: fitSurface failed — ${(err as Error).message}`);
+      posteriors = [[], [], [], []];
+    }
+  }
+
+  surface[domain] = posteriors.map(row =>
+    row.map(c => ({ mean: c.mean, ciLo: c.ciLo, ciHi: c.ciHi, nDirect: c.nDirect })),
+  );
+
+  const nDirectTotal = posteriors.flat().reduce((s, c) => s + c.nDirect, 0);
+  const modeledCount = posteriors.flat().filter(c => c.modeled).length;
+  const totalCells = posteriors.flat().length;
+
+  let tau2Dom = 0;
+  const nonEmpty = posteriors.flat().filter(c => c.nDirect > 0);
+  if (nonEmpty.length > 0) {
+    const avgVar = nonEmpty.reduce((s, c) => s + Math.pow(c.ciWidth / (2 * 1.96), 2), 0) / nonEmpty.length;
+    tau2Dom = Math.max(0, avgVar - 1);
+  }
+  surfaceMeta.tau2[domain] = Math.round(tau2Dom * 100) / 100;
+
+  console.log(`  ${domain}: ${totalCells} cells, ${nDirectTotal} rows, ${modeledCount} modeled (n<5), tau2=${surfaceMeta.tau2[domain].toFixed(2)}`);
+}
+
 // ── Write output ──
 
 const appData = {
@@ -609,6 +706,9 @@ const appData = {
   grid: gridMap,
   perHour: perHourMap,
   trends,
+  surface,
+  surfaceMeta,
+  dosePoints,
   meta: {
     totalStudies: allStudies.length,
     generatedAt: new Date().toISOString(),

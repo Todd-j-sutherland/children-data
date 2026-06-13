@@ -316,6 +316,8 @@ export async function extractFindings(text: string): Promise<Finding[]> {
     const effectType = validateEffectType(f.effectType);
     const effectValue =
       typeof f.effectValue === 'number' ? Math.abs(f.effectValue) : 0;
+    // Reject impossible correlations — the LLM sometimes fabricates r > 1
+    if (effectType === 'correlation' && effectValue > 0.99) continue;
     const effectDirection = validateEffectDir(f.effectDirection);
     const finding: Finding = {
       domain: validateDomain(f.domain),

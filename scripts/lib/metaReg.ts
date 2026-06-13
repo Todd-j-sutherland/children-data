@@ -10,10 +10,11 @@
 export interface WLSResult {
   beta: number[];
   se: number[];
-  cov: number[][]; // covariance matrix
+  cov: number[][];
   r2: number;
   n: number;
-  p: number; // number of parameters (incl. intercept)
+  p: number;
+  sigma2: number; // weighted residual variance
 }
 
 /**
@@ -29,10 +30,10 @@ export function wls(X: number[][], y: number[], w: number[]): WLSResult {
   const p = X[0].length;
 
   if (n === 0 || p === 0) {
-    return { beta: Array(p).fill(0), se: Array(p).fill(NaN), cov: [], r2: NaN, n: 0, p };
+    return { beta: Array(p).fill(0), se: Array(p).fill(NaN), cov: [], r2: NaN, n: 0, p, sigma2: NaN };
   }
   if (n < p) {
-    return { beta: Array(p).fill(0), se: Array(p).fill(NaN), cov: [], r2: NaN, n, p };
+    return { beta: Array(p).fill(0), se: Array(p).fill(NaN), cov: [], r2: NaN, n, p, sigma2: NaN };
   }
 
   // Normalize weights to mean 1
@@ -80,7 +81,7 @@ export function wls(X: number[][], y: number[], w: number[]): WLSResult {
     }
     if (maxVal < 1e-12) {
       // Singular matrix — return NaNs
-      return { beta: Array(p).fill(NaN), se: Array(p).fill(NaN), cov: [], r2: NaN, n, p };
+      return { beta: Array(p).fill(NaN), se: Array(p).fill(NaN), cov: [], r2: NaN, n, p, sigma2: NaN };
     }
     if (maxRow !== col) {
       [aug[col], aug[maxRow]] = [aug[maxRow], aug[col]];
@@ -146,7 +147,7 @@ export function wls(X: number[][], y: number[], w: number[]): WLSResult {
   for (let i = 0; i < n; i++) sstW += wNorm[i] * (y[i] - ybarW) * (y[i] - ybarW);
   const r2 = sstW > 0 ? 1 - ssr / sstW : 0;
 
-  return { beta, se, cov, r2, n, p };
+  return { beta, se, cov, r2, n, p, sigma2 };
 }
 
 // ── Prediction ──
