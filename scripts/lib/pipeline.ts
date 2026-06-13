@@ -97,9 +97,12 @@ export function shortId(id: string): string {
  * callers' catch blocks see them. Returns parsed JSON.
  */
 export async function fetchOpenAlexJson<T = unknown>(url: string, tries = 6): Promise<T> {
-  const polite = url.includes('mailto=')
+  // OpenAlex "polite pool" wants a contact email. Read from env so no personal
+  // address is committed; falls back to the common pool if unset.
+  const mailto = process.env.OPENALEX_MAILTO;
+  const polite = url.includes('mailto=') || !mailto
     ? url
-    : `${url}${url.includes('?') ? '&' : '?'}mailto=sutho100@gmail.com`;
+    : `${url}${url.includes('?') ? '&' : '?'}mailto=${encodeURIComponent(mailto)}`;
   let lastStatus = 0;
   for (let attempt = 0; attempt < tries; attempt++) {
     const res = await fetch(polite);
