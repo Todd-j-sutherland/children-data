@@ -19,15 +19,16 @@ export const AGE_BANDS: [number, number][] = [
   [5, 9],
   [9, 18],
 ];
+// Columns compared against the ≤2h baseline. The 0–1h band is omitted (it IS
+// the baseline — no contrast), and the top band is open "4h+".
 export const HOUR_BINS: [number, number][] = [
-  [0, 1],
   [1, 2],
   [2, 4],
-  [4, 8],
+  [4, 99],
 ];
 
 export const ageBandLabel = ([lo, hi]: [number, number]) => `${lo}–${hi}y`;
-export const hourBinLabel = ([lo, hi]: [number, number]) => `${lo}–${hi}h`;
+export const hourBinLabel = ([lo, hi]: [number, number]) => (hi >= 90 ? `${lo}h+` : `${lo}–${hi}h`);
 const binMidpoint = ([lo, hi]: [number, number]) => (lo + hi) / 2;
 
 const MIN_STUDIES_CELL = 5;
@@ -85,9 +86,13 @@ function inBand(age: number, [lo, hi]: [number, number]): boolean {
   return age > 0 && age >= lo && age < hi;
 }
 
-/** Check if bin [lowH, highH] overlaps grid hour-bin [gridLo, gridHi]. */
-function overlaps(bin: DoseBin, [gridLo, gridHi]: [number, number]): boolean {
-  return bin.lowH < gridHi && bin.highH > gridLo;
+/**
+ * Assign a bin to exactly ONE hour column by its lower bound, so an open-top
+ * "≥2h" bin counts once (in 2–4h), not in every column it overlaps — which had
+ * made adjacent columns show identical values.
+ */
+function inColumn(bin: DoseBin, [gridLo, gridHi]: [number, number]): boolean {
+  return bin.lowH >= gridLo && bin.lowH < gridHi;
 }
 
 /**
@@ -126,7 +131,7 @@ function measuredCellEstimate(
       if (!finding.doseBins) continue;
       for (const bin of finding.doseBins) {
         if (!isUsableBin(study, bin)) continue;
-        if (!overlaps(bin, hourBin)) continue;
+        if (!inColumn(bin, hourBin)) continue;
         const impact = effectToImpact({
           effectType: bin.effectType,
           effectValue: bin.effectValue,

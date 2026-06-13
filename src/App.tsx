@@ -65,10 +65,11 @@ const DOMAIN_META: Record<HealthDomain, { label: string; icon: typeof Brain; des
   Physical: { label: 'BMI & Motor Skills', icon: Activity, description: 'Sedentary behavior, obesity risk, and motor-skill delays.' },
 };
 
+// Must match scripts' doseGrid.ts (the precomputed grid is built there).
 const AGE_BANDS: [number, number][] = [[0, 2], [2, 5], [5, 9], [9, 18]];
-const HOUR_BINS: [number, number][] = [[0, 1], [1, 2], [2, 4], [4, 8]];
+const HOUR_BINS: [number, number][] = [[1, 2], [2, 4], [4, 99]];
 const ageBandLabel = ([lo, hi]: [number, number]) => `${lo}–${hi}y`;
-const hourBinLabel = ([lo, hi]: [number, number]) => `${lo}–${hi}h`;
+const hourBinLabel = ([lo, hi]: [number, number]) => (hi >= 90 ? `${lo}h+` : `${lo}–${hi}h`);
 
 const DESIGN_LABEL: Record<string, string> = {
   rct: 'RCT', cohort: 'Cohort', crossSectional: 'Cross-sectional', caseControl: 'Case-control', review: 'Review', other: '',
