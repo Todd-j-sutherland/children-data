@@ -34,7 +34,7 @@ const grid = appData.grid as unknown as Record<string, {
   nativeNotes: Record<string, string | null>;
   studyCount: number;
   measuredBins: number;
-  cellStudyIds: Record<string, string[][]>;
+  cellStudyIds: Record<string, string[][][]>;
 }>;
 const meta = appData.meta as { totalStudies: number; generatedAt: string };
 const trends = appData.trends as unknown as {

@@ -32,6 +32,8 @@ export interface LLMDoseBin {
   ciLow: number | null;
   ciHigh: number | null;
   sampleSize: number;
+  refLowH: number | null;
+  refHighH: number | null;
 }
 
 export interface LLMFinding {
@@ -362,6 +364,8 @@ export async function extractFindings(text: string): Promise<Finding[]> {
               ? Math.max(0, Math.round(b.sampleSize))
               : 0,
         };
+        if (typeof b.refLowH === 'number') bin.refLowH = b.refLowH;
+        if (typeof b.refHighH === 'number') bin.refHighH = b.refHighH;
         bins.push(bin);
       }
       if (bins.length > 0) finding.doseBins = bins;

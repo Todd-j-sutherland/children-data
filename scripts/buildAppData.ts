@@ -286,9 +286,9 @@ for (let age = 0; age <= 12; age++) {
     domains[domain] = domainGrid(allPerHourStudies, allStudies, domain);
 
     // Compute studyIds for measured cells (extrapolated cells leave [])
-    const idsGrid: string[][] = [];
+    const idsGrid: string[][][] = [];
     for (const ageBandRow of AGE_BANDS) {
-      const rowIds: string[] = [];
+      const rowIds: string[][] = [];
       for (const hourBin of HOUR_BINS) {
         const sids = new Set<string>();
         for (const study of allStudies) {
@@ -307,11 +307,11 @@ for (let age = 0; age <= 12; age++) {
             }
           }
         }
-        rowIds.push([...sids].slice(0, 10)); // store as array for JSON, cap 10
+        rowIds.push([...sids].slice(0, 10)); // capped IDs as CSV-like string in JSON
       }
       idsGrid.push(rowIds);
     }
-    cellStudyIds[domain] = idsGrid;
+    cellStudyIds[domain] = idsGrid as any;
 
     if (ageBand) {
       nativeNotes[domain] = nativeUnitNote(allPerHourStudies, domain, ageBand);

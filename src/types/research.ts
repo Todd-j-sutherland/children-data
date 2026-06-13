@@ -20,6 +20,9 @@ export interface DoseBin {
   ciLow: number | null;
   ciHigh: number | null;
   sampleSize: number;
+  /** Reference category bounds (the baseline group this bin was compared against) */
+  refLowH?: number;
+  refHighH?: number;
 }
 
 /** A single quantitative finding extracted from a study's full text */
