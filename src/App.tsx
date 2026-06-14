@@ -769,6 +769,34 @@ function DisclaimerFooter() {
   );
 }
 
+// Shown in the chart area when a media-type filter has too few within-study dose
+// comparisons to plot a trend. For educational media this is structural (it's an
+// intervention literature, not a dose-response one), so we explain that and point
+// to the views that DO carry its signal, rather than showing a dead empty chart.
+function ChartFallback({ contentFilter }: { contentFilter: string }) {
+  const label = CONTENT_NAME[contentFilter] || CONTENT_LABEL[contentFilter] || contentFilter;
+  const overall = contentTypes.find((c) => c.type === contentFilter);
+  const isEducational = contentFilter === 'educational';
+  const numColor = overall && overall.median > 1 ? 'var(--c-emerald)' : overall && overall.median < -1 ? 'var(--c-rose)' : 'var(--text-muted)';
+  return (
+    <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: 24, gap: 14 }}>
+      <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-2)' }}>No dose-response trend for {label}</div>
+      <p style={{ maxWidth: 580, color: 'var(--text-muted)', fontSize: 13.5, lineHeight: 1.65, margin: 0 }}>
+        {isEducational
+          ? <>Educational media is studied as an <strong>intervention</strong> — an educational app or programme vs a control group — not by hours per day. It rarely reports the hour-band contrasts this chart plots, so it stays empty at <em>every</em> age, not just this one.</>
+          : <>Too few within-study dose comparisons for {label} to plot a trend at this slice.</>}
+      </p>
+      {overall && (
+        <div style={{ fontSize: 13, color: 'var(--text-soft)', background: 'var(--surface-faint)', border: '1px solid var(--border)', borderRadius: 12, padding: '12px 18px', maxWidth: 580 }}>
+          Across <strong>{overall.studies.toLocaleString()}</strong> {label} studies, the pooled effect is{' '}
+          <strong style={{ color: numColor }}>{overall.median > 0 ? '+' : ''}{overall.median.toFixed(1)}%</strong>.{' '}
+          See <em>“Not all screen time is equal”</em>{isEducational ? <> and <em>“The experiments”</em></> : ''} below for {label}.
+        </div>
+      )}
+    </div>
+  );
+}
+
 function useIsNarrow(): boolean {
   const [narrow, setNarrow] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 920px)').matches);
   useEffect(() => {
@@ -1234,9 +1262,9 @@ export default function App() {
 
           <div ref={chartRef} style={{ width: '100%', height: narrow ? 340 : 'calc(100% - 100px)', position: 'relative', zIndex: 1, scrollMarginTop: 80 }}>
             {(domainEntries.length === 0 || (contentFilter !== 'All' && totalRaw === 0)) ? (
-              <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-faint)' }}>
-                Insufficient data for this combination.
-              </div>
+              contentFilter !== 'All'
+                ? <ChartFallback contentFilter={contentFilter} />
+                : <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-faint)' }}>Insufficient data for this combination.</div>
             ) : (
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart margin={{ top: 20, right: 30, left: 0, bottom: 20 }}>
