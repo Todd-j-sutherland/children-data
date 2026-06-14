@@ -18,9 +18,20 @@ dist-ssr
 !.env.example
 
 # Full-text cache + extraction intermediates (regenerable / large)
-data/
-src/data/realStudies.backup.json
+data/*
+# …but keep the dose-bin reference anchors: small (≈0.5 MB) and expensive to
+# regenerate (a paid LLM pass), and the dose matrix + risk multipliers depend on it.
+!data/doseBinRefs.json
+
+# src/data — TRACK the build inputs (realStudies.json, doseResponseStudies.json,
+# realDaycare.json) so a fresh clone can run `npm run build:data`. IGNORE the
+# regenerated artifact and the large pipeline checkpoints / intermediates.
+src/data/appData.json
+src/data/*.backup.json
 src/data/realStudies.enriched.json
+src/data/snowballed.json
+src/data/metaFindings.json
+src/data/readmitted.json
 study-dump-dose-response.md
 study-dump-dose-response-raw.json
 study-dump-per-hour.md
