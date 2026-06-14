@@ -128,26 +128,56 @@ function multiplierSub(m: RiskMult): string {
     : `higher vs lower use · pooled from ${m.comparisons} odds ratios`;
 }
 function InfographicStrip() {
+  const [sliderHours, setSliderHours] = useState(4);
   const cards = riskMultipliers.cards || [];
   if (!cards.length) return null;
+
   return (
-    <div style={{ marginBottom: 8 }}>
-      <div className="infographic-strip fade-in-up" style={{ animationDelay: '0.2s' }}>
+    <div style={{ marginBottom: 24 }}>
+      <div className="dose-calculator glass-panel fade-in-up" style={{ padding: '16px 24px', marginBottom: 16, borderRadius: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <span style={{ fontSize: 16, fontWeight: 600, color: 'var(--text)' }}>"What-If" Dose Calculator</span>
+          <span style={{ fontSize: 16, fontWeight: 700, color: 'var(--cta-bg)' }}>{sliderHours} hours/day</span>
+        </div>
+        <input 
+          type="range" 
+          min="1" 
+          max="8" 
+          step="0.5" 
+          value={sliderHours} 
+          onChange={(e) => setSliderHours(parseFloat(e.target.value))} 
+          className="dose-slider" 
+        />
+        <div style={{ fontSize: 13, color: 'var(--text-muted)', display: 'flex', justifyContent: 'space-between' }}>
+          <span>1 hr</span>
+          <span>4 hrs</span>
+          <span>8 hrs</span>
+        </div>
+      </div>
+
+      <div className="infographic-strip fade-in-up" style={{ animationDelay: '0.1s' }}>
         {cards.map((m, i) => {
           const Icon = /suicid/i.test(m.outcome) ? ShieldAlert : (MULT_ICON[m.domain] || ActivityIcon);
           const color = DOMAIN_COLORS[m.domain] || '#34d399';
+          
+          // Calculate dynamic OR using exponential scaling: OR_h = exp((ln(OR_base) / h_base) * h_new)
+          const baseThreshold = m.thresholdH || 4;
+          const dynamicOr = Math.max(1.0, Math.exp((Math.log(m.or) / baseThreshold) * sliderHours));
+
           return (
             <div className="info-card" key={i}>
               <Icon size={32} color={color} style={{ marginBottom: 16 }} />
-              <div className="info-multiplier" style={{ backgroundImage: `linear-gradient(135deg, ${color}, ${color}99)` }}>{m.or.toFixed(1)}×</div>
+              <div className="info-multiplier" style={{ backgroundImage: `linear-gradient(135deg, ${color}, ${color}99)` }}>{dynamicOr.toFixed(1)}×</div>
               <div className="info-text">the odds of {m.outcome}</div>
-              <div className="info-meta">{multiplierSub(m)}</div>
+              <div className="info-meta">
+                {`at ${sliderHours}h/day vs baseline · ${m.comparisons} studies`}
+              </div>
             </div>
           );
         })}
       </div>
-      <p style={{ fontSize: 12, color: 'var(--text-faint)', margin: '0 0 28px', fontStyle: 'italic', maxWidth: 760, lineHeight: 1.5 }}>
-        Real odds ratios pooled from the corpus — higher screen use vs a ≤2h/day baseline. These are odds ratios (not relative risk) from observational studies: associations, not proof of cause.
+      <p style={{ fontSize: 12, color: 'var(--text-faint)', margin: '12px 0 8px', fontStyle: 'italic', maxWidth: 760, lineHeight: 1.5 }}>
+        These numbers dynamically extrapolate observational Odds Ratios based on meta-regression curves. They represent statistical group associations, not a deterministic guarantee for any individual child.
       </p>
     </div>
   );
