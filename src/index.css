@@ -1,5 +1,68 @@
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap');
 
+/* ── Theme tokens ──
+   Dark is the default. Light is applied via [data-theme="light"] (manual toggle)
+   or auto via prefers-color-scheme when the user hasn't chosen. Accent/domain
+   colours are intentionally NOT themed (they read on both). The hero, intro and
+   "findings" overlays stay dark in both modes by design. */
+:root {
+  --bg: #020617;
+  --surface: rgba(15, 23, 42, 0.6);
+  --surface-2: rgba(15, 23, 42, 0.5);
+  --surface-faint: rgba(255, 255, 255, 0.03);
+  --surface-sunken: rgba(0, 0, 0, 0.2);
+  --border: rgba(255, 255, 255, 0.1);
+  --border-faint: rgba(255, 255, 255, 0.06);
+  --border-strong: rgba(255, 255, 255, 0.2);
+  --text: #f8fafc;
+  --text-2: #e2e8f0;
+  --text-soft: #cbd5e1;
+  --text-muted: #94a3b8;
+  --text-faint: #64748b;
+  --cta-bg: #f8fafc;
+  --cta-fg: #0f172a;
+  --scrollbar: rgba(255, 255, 255, 0.1);
+}
+.theme-light {
+  --bg: #eef2f7;
+  --surface: #ffffff;
+  --surface-2: #ffffff;
+  --surface-faint: rgba(15, 23, 42, 0.04);
+  --surface-sunken: rgba(15, 23, 42, 0.05);
+  --border: rgba(15, 23, 42, 0.12);
+  --border-faint: rgba(15, 23, 42, 0.08);
+  --border-strong: rgba(15, 23, 42, 0.22);
+  --text: #0f172a;
+  --text-2: #1e293b;
+  --text-soft: #334155;
+  --text-muted: #475569;
+  --text-faint: #64748b;
+  --cta-bg: #0f172a;
+  --cta-fg: #f8fafc;
+  --scrollbar: rgba(15, 23, 42, 0.18);
+}
+/* Auto light when the OS prefers it AND the user hasn't manually picked. */
+@media (prefers-color-scheme: light) {
+  :root:not(.theme-dark):not(.theme-light) {
+    --bg: #eef2f7;
+    --surface: #ffffff;
+    --surface-2: #ffffff;
+    --surface-faint: rgba(15, 23, 42, 0.04);
+    --surface-sunken: rgba(15, 23, 42, 0.05);
+    --border: rgba(15, 23, 42, 0.12);
+    --border-faint: rgba(15, 23, 42, 0.08);
+    --border-strong: rgba(15, 23, 42, 0.22);
+    --text: #0f172a;
+    --text-2: #1e293b;
+    --text-soft: #334155;
+    --text-muted: #475569;
+    --text-faint: #64748b;
+    --cta-bg: #0f172a;
+    --cta-fg: #f8fafc;
+    --scrollbar: rgba(15, 23, 42, 0.18);
+  }
+}
+
 *,
 *::before,
 *::after {
@@ -14,8 +77,9 @@ html, body {
 }
 
 body {
-  background: #020617; /* Slate 950 */
-  color: #f8fafc; /* Slate 50 */
+  background: var(--bg);
+  color: var(--text);
+  transition: background 0.3s ease, color 0.3s ease;
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -37,19 +101,19 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--scrollbar);
   border-radius: 4px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.2);
+  background: var(--border-strong);
 }
 
 .glass-panel {
-  background: rgba(15, 23, 42, 0.6); /* Slate 900 w/ opacity */
+  background: var(--surface);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--border);
   box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
 }
 
@@ -484,8 +548,8 @@ input[type=range]:focus {
 }
 
 .info-card {
-  background: rgba(15, 23, 42, 0.6);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 16px;
   padding: 24px;
   display: flex;
