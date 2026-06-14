@@ -23,7 +23,8 @@ const trends = appData.trends as unknown as {
   }>;
 };
 const dosePoints = appData.dosePoints as unknown as Record<string, { h: number; y: number; w: number; age: number; studyId: string; contentType: string }[]>;
-const conclusions = appData.conclusions as unknown as Record<string, { outcome: string; effect: number; studies: number; n: number }[]>;
+interface ConclusionRow { outcome: string; effect: number; studies: number; n: number; designs: { rct: number; cohort: number; crossSectional: number; review: number; other: number }; iqr: number; grade: 'High' | 'Moderate' | 'Low' | 'Very Low'; gradeNote: string }
+const conclusions = appData.conclusions as unknown as Record<string, ConclusionRow[]>;
 interface RiskMult { outcome: string; domain: string; or: number; thresholdH: number | null; comparisons: number; basis: 'anchored' | 'pooled' }
 const riskMultipliers = appData.riskMultipliers as unknown as { cards: RiskMult[]; byDomain: Record<string, RiskMult | null> };
 
@@ -259,6 +260,57 @@ function CinematicIntro({ totalStudies, yearSpan, onDone }: { totalStudies: numb
       </div>
       <button className="intro-skip" onClick={(e) => { e.stopPropagation(); finish(); }}>Skip intro →</button>
       <div className="intro-hint">click to continue</div>
+    </div>
+  );
+}
+
+// Evidence-quality signal: a transparent, GRADE-inspired grade per conclusion,
+// from how many studies, whether stronger designs (RCT/cohort) back it, and how
+// consistent the effects are. Reads the precomputed appData.conclusions block.
+const GRADE_COLOR: Record<string, string> = { High: '#34d399', Moderate: '#fbbf24', Low: '#fb923c', 'Very Low': '#94a3b8' };
+function GradeBadge({ grade }: { grade: string }) {
+  const c = GRADE_COLOR[grade] || '#94a3b8';
+  return <span style={{ fontSize: 11, fontWeight: 700, color: c, background: c + '1f', border: `1px solid ${c}55`, padding: '2px 8px', borderRadius: 12, whiteSpace: 'nowrap' }}>{grade}</span>;
+}
+function EvidenceQuality() {
+  return (
+    <div style={{ marginTop: 40 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 8, flexWrap: 'wrap' }}>
+        <h3 style={{ color: '#f8fafc', fontSize: 20, margin: 0 }}>How strong is the evidence?</h3>
+        <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', color: '#c7d2fe', background: 'rgba(99,102,241,0.12)', border: '1px solid rgba(99,102,241,0.25)', padding: '3px 10px', borderRadius: 20 }}>not all findings are equal</span>
+      </div>
+      <p style={{ color: '#94a3b8', fontSize: 14, marginBottom: 20, maxWidth: 760, lineHeight: 1.6 }}>
+        Each outcome carries a grade combining three things: <strong>how many studies</strong> measured it, whether <strong>stronger designs</strong> (randomised trials / prospective cohorts) back it rather than one-off cross-sections, and how <strong>consistent</strong> the results are. It's a GRADE-inspired signal, not a formal GRADE rating — but it's honest about where the evidence is solid and where it's thin.
+      </p>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16 }}>
+        {DOMAINS.map((dom) => (
+          <div key={dom} style={{ background: 'rgba(15,23,42,0.5)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 14, padding: 18 }}>
+            <div style={{ color: DOMAIN_COLORS[dom], fontSize: 13, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 12 }}>{dom}</div>
+            {(conclusions[dom] || []).map((r) => {
+              const strong = r.designs.rct + r.designs.cohort;
+              return (
+                <div key={r.outcome} style={{ padding: '8px 0', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <span style={{ color: '#e2e8f0', fontSize: 13, fontWeight: 600, textTransform: 'capitalize' }}>{r.outcome}</span>
+                    <GradeBadge grade={r.grade} />
+                  </div>
+                  <div style={{ color: '#64748b', fontSize: 11, marginTop: 3 }}>
+                    {r.studies} studies · {r.n.toLocaleString()} children{strong > 0 ? ` · ${strong} RCT/cohort` : ''} · {r.gradeNote}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+      <div style={{ display: 'flex', gap: 16, marginTop: 14, flexWrap: 'wrap', fontSize: 12, color: '#94a3b8' }}>
+        {(['High', 'Moderate', 'Low', 'Very Low'] as const).map((g) => (
+          <span key={g} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <span style={{ width: 9, height: 9, borderRadius: '50%', background: GRADE_COLOR[g] }} />{g}
+          </span>
+        ))}
+        <span style={{ color: '#64748b', fontStyle: 'italic' }}>— grades reflect confidence in the association, not how harmful it is.</span>
+      </div>
     </div>
   );
 }
@@ -943,6 +995,7 @@ export default function App() {
 
           </div>
           <ReductionBenefits />
+          <EvidenceQuality />
           <NotableStudiesShowcase activeDomain={activeDomain} />
         </div>
       </div>

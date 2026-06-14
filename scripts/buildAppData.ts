@@ -827,8 +827,40 @@ for (const domain of DOMAINS) {
 // with their pooled median effect, study count, and total children. Mirrors
 // extractConclusions.cjs (negative = worse with MORE screen time), then cleans:
 // drops exposure-as-outcome rows and near-null effects, de-dupes singular/plural.
-interface ConclusionRow { outcome: string; effect: number; studies: number; n: number; }
+interface DesignMix { rct: number; cohort: number; crossSectional: number; review: number; other: number; }
+interface ConclusionRow {
+  outcome: string; effect: number; studies: number; n: number;
+  designs: DesignMix;
+  // consistency: how tightly the per-finding effects agree (IQR on the % scale).
+  iqr: number;
+  // transparent evidence grade derived from volume + design + consistency.
+  grade: 'High' | 'Moderate' | 'Low' | 'Very Low';
+  gradeNote: string;
+}
 const EXPOSURE_RX = /screen ?time|screen ?use|media use|device use|hours? (of|per)/i;
+const STRONG_DESIGNS = new Set(['rct', 'cohort']);
+
+function iqrOf(arr: number[]): number {
+  if (arr.length < 2) return 0;
+  const a = [...arr].sort((x, y) => x - y);
+  const q = (p: number) => a[Math.min(a.length - 1, Math.max(0, Math.round(p * (a.length - 1))))];
+  return Math.round((q(0.75) - q(0.25)) * 10) / 10;
+}
+// A transparent, honest evidence signal (GRADE-inspired, not formal GRADE):
+// volume + presence of stronger designs + consistency of effects.
+function gradeEvidence(studies: number, designs: DesignMix, iqr: number): { grade: ConclusionRow['grade']; note: string } {
+  let score = 0;
+  const reasons: string[] = [];
+  if (studies >= 50) { score += 2; } else if (studies >= 20) { score += 1; } else if (studies < 10) { score -= 1; }
+  const strong = designs.rct + designs.cohort;
+  if (designs.rct >= 3) { score += 2; reasons.push(`${designs.rct} RCTs`); }
+  else if (strong >= Math.max(3, studies * 0.2)) { score += 1; reasons.push('cohort-backed'); }
+  else { reasons.push('mostly cross-sectional'); }
+  if (iqr <= 8) { score += 1; reasons.push('consistent'); }
+  else if (iqr >= 20) { score -= 1; reasons.push('heterogeneous'); }
+  const grade: ConclusionRow['grade'] = score >= 4 ? 'High' : score >= 2 ? 'Moderate' : score >= 0 ? 'Low' : 'Very Low';
+  return { grade, note: reasons.join(' · ') };
+}
 const median = (arr: number[]): number => {
   if (!arr.length) return 0;
   const a = [...arr].sort((x, y) => x - y);
@@ -836,9 +868,11 @@ const median = (arr: number[]): number => {
   return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
 };
 
+interface ConcGroup { title: string; studies: Set<string>; n: number; effects: number[]; designs: DesignMix; }
+const emptyMix = (): DesignMix => ({ rct: 0, cohort: 0, crossSectional: 0, review: 0, other: 0 });
 const conclusions: Record<string, ConclusionRow[]> = {};
 for (const domain of DOMAINS) {
-  const groups = new Map<string, { title: string; studies: Set<string>; n: number; effects: number[] }>();
+  const groups = new Map<string, ConcGroup>();
   for (const s of allStudies) {
     if (!s.findings) continue;
     for (const f of s.findings) {
@@ -850,13 +884,22 @@ for (const domain of DOMAINS) {
       }
       const key = f.outcome.toLowerCase().trim();
       let g = groups.get(key);
-      if (!g) { g = { title: f.outcome, studies: new Set(), n: 0, effects: [] }; groups.set(key, g); }
-      if (!g.studies.has(s.id)) { g.studies.add(s.id); g.n += s.sampleSize || 0; }
+      if (!g) { g = { title: f.outcome, studies: new Set(), n: 0, effects: [], designs: emptyMix() }; groups.set(key, g); }
+      if (!g.studies.has(s.id)) {
+        g.studies.add(s.id);
+        g.n += s.sampleSize || 0;
+        const d = s.studyDesign;
+        if (d === 'rct') g.designs.rct++;
+        else if (d === 'cohort') g.designs.cohort++;
+        else if (d === 'crossSectional') g.designs.crossSectional++;
+        else if (d === 'review') g.designs.review++;
+        else g.designs.other++;
+      }
       g.effects.push(effect);
     }
   }
   // De-dupe trivial singular/plural variants (keep the more-studied one).
-  const byStem = new Map<string, { title: string; studies: Set<string>; n: number; effects: number[] }>();
+  const byStem = new Map<string, ConcGroup>();
   for (const g of groups.values()) {
     const stem = g.title.toLowerCase().trim().replace(/s\b/g, '');
     const prev = byStem.get(stem);
@@ -864,7 +907,11 @@ for (const domain of DOMAINS) {
   }
   conclusions[domain] = [...byStem.values()]
     .filter((g) => g.studies.size >= 5)
-    .map((g) => ({ outcome: g.title, effect: Math.round(median(g.effects) * 10) / 10, studies: g.studies.size, n: g.n }))
+    .map((g) => {
+      const iqr = iqrOf(g.effects);
+      const { grade, note } = gradeEvidence(g.studies.size, g.designs, iqr);
+      return { outcome: g.title, effect: Math.round(median(g.effects) * 10) / 10, studies: g.studies.size, n: g.n, designs: g.designs, iqr, grade, gradeNote: note };
+    })
     .filter((r) => !EXPOSURE_RX.test(r.outcome) && Math.abs(r.effect) >= 1.5)
     .sort((a, b) => b.studies - a.studies)
     .slice(0, 6);
