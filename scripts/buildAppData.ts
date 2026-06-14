@@ -870,6 +870,79 @@ for (const domain of DOMAINS) {
     .slice(0, 6);
 }
 
+// ── Risk multipliers ("what it means"): REAL pooled odds ratios from the corpus,
+// not invented figures. "anchored" = dose-bin contrasts of higher use vs a
+// ≤2h/day baseline (carries a real threshold). "pooled" = all odds-ratio
+// findings for an outcome (used where no anchored bins exist, e.g. suicidal
+// ideation). Exposure/activity/continuous-measure outcomes and implausible ORs
+// are excluded so nothing misleading surfaces.
+interface RiskMultiplier { outcome: string; domain: string; or: number; thresholdH: number | null; comparisons: number; basis: 'anchored' | 'pooled'; }
+const MULT_EXCLUDE_RX = /screen ?time|screen ?view|screen ?use|media use|device use|guideline|recommendation|adherence|compliance|\bmvpa\b|physical activity|active (transport|school|sport|club)|club sport|video.?game hours|tv viewing|bitter taste|transport|duration|circumference|\bbmi\b|z-?score|\bminutes\b|composite/i;
+const round2 = (x: number) => Math.round(x * 100) / 100;
+
+const anchoredAgg = new Map<string, { outcome: string; domain: string; ors: number[]; thrs: number[] }>();
+const pooledAgg = new Map<string, { outcome: string; domain: string; ors: number[] }>();
+for (const s of allStudies) {
+  if (!s.findings) continue;
+  for (const f of s.findings) {
+    if (!f.outcome || !f.domain) continue;
+    const key = f.outcome.toLowerCase().trim();
+    if (f.effectType === 'oddsRatio' && f.effectValue != null && f.effectValue >= 0.2 && f.effectValue <= 20) {
+      let p = pooledAgg.get(key);
+      if (!p) { p = { outcome: f.outcome, domain: f.domain, ors: [] }; pooledAgg.set(key, p); }
+      p.ors.push(f.effectValue);
+    }
+    if (f.doseBins) {
+      for (const b of f.doseBins) {
+        if (b.effectType !== 'oddsRatio' || b.effectValue == null) continue;
+        if (b.refHighH == null || b.refHighH > 2) continue; // anchored to ≤2h baseline
+        if (b.lowH == null || b.lowH < 2) continue; // higher-use bin
+        if (!(b.effectValue >= 0.3 && b.effectValue <= 15)) continue;
+        let a = anchoredAgg.get(key);
+        if (!a) { a = { outcome: f.outcome, domain: f.domain, ors: [], thrs: [] }; anchoredAgg.set(key, a); }
+        a.ors.push(b.effectValue);
+        a.thrs.push(b.lowH);
+      }
+    }
+  }
+}
+const anchoredMults: RiskMultiplier[] = [];
+for (const a of anchoredAgg.values()) {
+  if (a.ors.length < 6 || MULT_EXCLUDE_RX.test(a.outcome)) continue;
+  const or = median(a.ors);
+  const thr = Math.round(median(a.thrs));
+  if (or < 1.2 || or > 6 || thr < 1 || thr > 8) continue;
+  anchoredMults.push({ outcome: a.outcome, domain: a.domain, or: round2(or), thresholdH: thr, comparisons: a.ors.length, basis: 'anchored' });
+}
+anchoredMults.sort((x, y) => y.comparisons - x.comparisons);
+
+// Pool ALL odds-ratio findings matching a concept (used where anchored data is absent).
+function pooledMultiplier(rx: RegExp, label: string, domain: string): RiskMultiplier | null {
+  const ors: number[] = [];
+  for (const p of pooledAgg.values()) {
+    if (rx.test(p.outcome) && !MULT_EXCLUDE_RX.test(p.outcome)) ors.push(...p.ors);
+  }
+  if (ors.length < 10) return null;
+  const or = median(ors);
+  if (or < 1.2 || or > 6) return null;
+  return { outcome: label, domain, or: round2(or), thresholdH: null, comparisons: ors.length, basis: 'pooled' };
+}
+const suicideMult = pooledMultiplier(/suicid/i, 'suicidal ideation', 'Behavioral');
+const cognitiveFallback = pooledMultiplier(/language delay|speech delay/i, 'language delay', 'Cognitive');
+const sleepFallback = pooledMultiplier(/sleep (problem|disturbance)|daytime sleepiness|insomnia|poor sleep/i, 'sleep disturbances', 'Sleep');
+
+// One headline multiplier per domain (anchored preferred, pooled fallback).
+const domainHeadline: Record<string, RiskMultiplier | null> = {};
+for (const d of DOMAINS) domainHeadline[d] = anchoredMults.find((m) => m.domain === d) || null;
+if (!domainHeadline['Cognitive']) domainHeadline['Cognitive'] = cognitiveFallback;
+if (!domainHeadline['Sleep']) domainHeadline['Sleep'] = sleepFallback;
+
+// Cards: one per domain (diverse spread) + suicidal ideation.
+const riskCards: RiskMultiplier[] = [];
+for (const d of DOMAINS) { if (domainHeadline[d]) riskCards.push(domainHeadline[d]!); }
+if (suicideMult) riskCards.push(suicideMult);
+const riskMultipliers = { cards: riskCards, byDomain: domainHeadline };
+
 // Hero / header stats — computed once from the corpus so the UI never displays
 // a hardcoded or drifting number.
 let totalFindings = 0;
@@ -910,6 +983,7 @@ const appData = {
   dosePoints,
   notableStudies,
   conclusions,
+  riskMultipliers,
   meta: metaStats,
 };
 

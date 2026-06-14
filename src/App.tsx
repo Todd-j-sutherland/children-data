@@ -24,6 +24,8 @@ const trends = appData.trends as unknown as {
 };
 const dosePoints = appData.dosePoints as unknown as Record<string, { h: number; y: number; w: number; age: number; studyId: string; contentType: string }[]>;
 const conclusions = appData.conclusions as unknown as Record<string, { outcome: string; effect: number; studies: number; n: number }[]>;
+interface RiskMult { outcome: string; domain: string; or: number; thresholdH: number | null; comparisons: number; basis: 'anchored' | 'pooled' }
+const riskMultipliers = appData.riskMultipliers as unknown as { cards: RiskMult[]; byDomain: Record<string, RiskMult | null> };
 
 // ── Types & static data ──
 const DOMAINS: HealthDomain[] = ['Cognitive', 'Behavioral', 'Sleep', 'Physical'];
@@ -109,27 +111,34 @@ function HeroBand({ totalStudies, findingsCount, studiesWithCI, yearSpan, onTour
   );
 }
 
+const MULT_ICON: Record<string, typeof Activity> = { Cognitive: BookOpen, Behavioral: BrainCircuit, Sleep: MoonStar, Physical: ActivityIcon };
+function multiplierSub(m: RiskMult): string {
+  return m.thresholdH != null
+    ? `exceeding ${m.thresholdH}h/day vs ≤2h · ${m.comparisons} dose comparisons`
+    : `higher vs lower use · pooled from ${m.comparisons} odds ratios`;
+}
 function InfographicStrip() {
+  const cards = riskMultipliers.cards || [];
+  if (!cards.length) return null;
   return (
-    <div className="infographic-strip fade-in-up" style={{ animationDelay: '0.2s' }}>
-      <div className="info-card">
-        <ActivityIcon size={32} color="#34d399" style={{ marginBottom: 16 }} />
-        <div className="info-multiplier" style={{ backgroundImage: 'linear-gradient(135deg, #34d399, #10b981)' }}>3.5x</div>
-        <div className="info-text">more likely to develop obesity</div>
-        <div className="info-meta">when exceeding 4 hours of screen time daily</div>
+    <div style={{ marginBottom: 8 }}>
+      <div className="infographic-strip fade-in-up" style={{ animationDelay: '0.2s' }}>
+        {cards.map((m, i) => {
+          const Icon = /suicid/i.test(m.outcome) ? ShieldAlert : (MULT_ICON[m.domain] || ActivityIcon);
+          const color = DOMAIN_COLORS[m.domain] || '#34d399';
+          return (
+            <div className="info-card" key={i}>
+              <Icon size={32} color={color} style={{ marginBottom: 16 }} />
+              <div className="info-multiplier" style={{ backgroundImage: `linear-gradient(135deg, ${color}, ${color}99)` }}>{m.or.toFixed(1)}×</div>
+              <div className="info-text">the odds of {m.outcome}</div>
+              <div className="info-meta">{multiplierSub(m)}</div>
+            </div>
+          );
+        })}
       </div>
-      <div className="info-card">
-        <BrainCircuit size={32} color="#f43f5e" style={{ marginBottom: 16 }} />
-        <div className="info-multiplier" style={{ backgroundImage: 'linear-gradient(135deg, #fb7185, #e11d48)' }}>1.9x</div>
-        <div className="info-text">more likely to progress in depression</div>
-        <div className="info-meta">when exceeding 2 hours of screen time daily</div>
-      </div>
-      <div className="info-card">
-        <MoonStar size={32} color="#818cf8" style={{ marginBottom: 16 }} />
-        <div className="info-multiplier" style={{ backgroundImage: 'linear-gradient(135deg, #a5b4fc, #6366f1)' }}>6.0x</div>
-        <div className="info-text">more likely to suffer sleeping disturbances</div>
-        <div className="info-meta">when exceeding 6 hours of screen time daily</div>
-      </div>
+      <p style={{ fontSize: 12, color: '#64748b', margin: '0 0 28px', fontStyle: 'italic', maxWidth: 760, lineHeight: 1.5 }}>
+        Real odds ratios pooled from the corpus — higher screen use vs a ≤2h/day baseline. These are odds ratios (not relative risk) from observational studies: associations, not proof of cause.
+      </p>
     </div>
   );
 }
@@ -364,6 +373,15 @@ function FindingsReveal({ onClose }: { onClose: () => void }) {
                 </div>
               ))}
             </div>
+            {riskMultipliers.byDomain[domainAct.domain] && (() => {
+              const m = riskMultipliers.byDomain[domainAct.domain]!;
+              return (
+                <div className="findings-meaning">
+                  <span className="fm-label">What that means</span>
+                  <span className="fm-text">children with higher screen use had about <strong>{m.or.toFixed(1)}×</strong> the odds of <strong>{m.outcome}</strong> <span className="fm-sub">({multiplierSub(m)})</span></span>
+                </div>
+              );
+            })()}
           </div>
         )}
 
