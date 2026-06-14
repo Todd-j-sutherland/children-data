@@ -34,6 +34,7 @@ const designData = appData.designData as unknown as {
   totals: { rct: number; cohort: number; crossSectional: number; review: number; caseControl: number; other: number };
   experiments: Experiment[];
 };
+const contentTypes = appData.contentTypes as unknown as { type: string; median: number; findings: number; studies: number }[];
 
 // ── Types & static data ──
 const DOMAINS: HealthDomain[] = ['Cognitive', 'Behavioral', 'Sleep', 'Physical'];
@@ -267,6 +268,45 @@ function CinematicIntro({ totalStudies, yearSpan, onDone }: { totalStudies: numb
       </div>
       <button className="intro-skip" onClick={(e) => { e.stopPropagation(); finish(); }}>Skip intro →</button>
       <div className="intro-hint">click to continue</div>
+    </div>
+  );
+}
+
+// "Not all screen time is equal" — pooled median effect per kind of media, as a
+// diverging bar (negative = worse). The more actionable cut than "how much".
+const CONTENT_NAME: Record<string, string> = { mobile: 'Mobile / phone', mixed: 'Mixed screen use', tv: 'Television', computer: 'Computer', gaming: 'Video games', tablet: 'Tablet', educational: 'Educational media' };
+function ContentTypeBreakdown() {
+  if (!contentTypes || contentTypes.length === 0) return null;
+  const maxAbs = Math.max(...contentTypes.map((c) => Math.abs(c.median)), 4);
+  return (
+    <div style={{ marginTop: 40 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 8, flexWrap: 'wrap' }}>
+        <h3 style={{ color: '#f8fafc', fontSize: 20, margin: 0 }}>Not all screen time is equal</h3>
+        <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', color: '#fbbf24', background: 'rgba(251,191,36,0.12)', border: '1px solid rgba(251,191,36,0.25)', padding: '3px 10px', borderRadius: 20 }}>what, not just how much</span>
+      </div>
+      <p style={{ color: '#94a3b8', fontSize: 14, marginBottom: 20, maxWidth: 760, lineHeight: 1.6 }}>
+        The <em>kind</em> of screen time matters as much as the amount. Pooled median effect by media type across the corpus — <strong style={{ color: '#34d399' }}>educational media trends positive</strong>, while passive and mobile use trend most negative.
+      </p>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        {contentTypes.map((c) => {
+          const pct = (Math.abs(c.median) / maxAbs) * 50; // half-width for diverging
+          const neg = c.median < 0;
+          const color = c.median > 1 ? '#34d399' : harmColor(c.median);
+          return (
+            <div key={c.type} style={{ display: 'grid', gridTemplateColumns: '150px 1fr 96px', gap: 12, alignItems: 'center' }}>
+              <span style={{ fontSize: 13, color: '#e2e8f0', fontWeight: 600, textAlign: 'right' }}>{CONTENT_NAME[c.type] || c.type}</span>
+              <div style={{ position: 'relative', height: 22, background: 'rgba(255,255,255,0.03)', borderRadius: 6 }}>
+                <div style={{ position: 'absolute', left: '50%', top: 0, bottom: 0, width: 1, background: 'rgba(255,255,255,0.18)' }} />
+                <div style={{ position: 'absolute', top: 3, bottom: 3, borderRadius: 4, background: color, opacity: 0.85, ...(neg ? { right: '50%', width: `${pct}%` } : { left: '50%', width: `${pct}%` }) }} />
+              </div>
+              <span style={{ fontSize: 13, fontWeight: 700, color, fontVariantNumeric: 'tabular-nums' }}>{c.median > 0 ? '+' : ''}{c.median.toFixed(1)}%
+                <span style={{ fontSize: 10, color: '#64748b', fontWeight: 500, display: 'block' }}>{c.studies} studies</span>
+              </span>
+            </div>
+          );
+        })}
+      </div>
+      <p style={{ color: '#64748b', fontSize: 12, marginTop: 14, fontStyle: 'italic' }}>Median across all domains; content-type coding is the study authors' (e.g. "educational" = interactive learning apps / programs). Associational.</p>
     </div>
   );
 }
@@ -1070,6 +1110,7 @@ export default function App() {
 
           </div>
           <ReductionBenefits />
+          <ContentTypeBreakdown />
           <DesignEvidence />
           <EvidenceQuality />
           <NotableStudiesShowcase activeDomain={activeDomain} />

@@ -1035,6 +1035,29 @@ const notableExperiments: Experiment[] = allStudies
   });
 const designData = { byDomain: designEvidence, totals: designTotals, experiments: notableExperiments };
 
+// ── Content type ("not all screen time is equal"): pooled median effect per kind
+// of screen media. Every finding carries a contentType; this is the more
+// actionable cut than "how much" — e.g. educational media trends positive while
+// passive/mobile use trends most negative.
+interface ContentRow { type: string; median: number; findings: number; studies: number; }
+const ctAgg = new Map<string, { effects: number[]; studies: Set<string> }>();
+for (const s of allStudies) {
+  if (!s.findings) continue;
+  for (const f of s.findings) {
+    if (f.variance == null) continue;
+    const c = f.contentType || 'unspecified';
+    if (c === 'unspecified') continue;
+    let g = ctAgg.get(c);
+    if (!g) { g = { effects: [], studies: new Set() }; ctAgg.set(c, g); }
+    g.effects.push(f.variance);
+    g.studies.add(s.id);
+  }
+}
+const contentTypes: ContentRow[] = [...ctAgg.entries()]
+  .map(([type, g]) => ({ type, median: Math.round(median(g.effects) * 10) / 10, findings: g.effects.length, studies: g.studies.size }))
+  .filter((r) => r.findings >= 20)
+  .sort((a, b) => a.median - b.median); // most-harmful first
+
 // Hero / header stats — computed once from the corpus so the UI never displays
 // a hardcoded or drifting number.
 let totalFindings = 0;
@@ -1077,6 +1100,7 @@ const appData = {
   conclusions,
   riskMultipliers,
   designData,
+  contentTypes,
   meta: metaStats,
 };
 
