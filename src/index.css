@@ -22,6 +22,14 @@
   --cta-bg: #f8fafc;
   --cta-fg: #0f172a;
   --scrollbar: rgba(255, 255, 255, 0.1);
+  /* Accent text — bright on dark, darkened on light for contrast. Only used on
+     themed surfaces (the dark hero/intro/findings overlays keep fixed colours). */
+  --c-indigo: #c7d2fe;
+  --c-sky: #7dd3fc;
+  --c-emerald: #34d399;
+  --c-amber: #fbbf24;
+  --c-rose: #fda4af;
+  --c-link: #818cf8;
 }
 .theme-light {
   --bg: #eef2f7;
@@ -571,28 +579,6 @@ input[type=range]:focus {
   background: linear-gradient(90deg, transparent, rgba(255,255,255,0.15), transparent);
 }
 
-.info-share {
-  position: absolute;
-  top: 14px; right: 14px;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  color: #94a3b8;
-  font-size: 11px;
-  font-weight: 600;
-  padding: 5px 9px;
-  border-radius: 8px;
-  cursor: pointer;
-  opacity: 0;
-  transition: opacity 0.2s, background 0.2s, color 0.2s;
-}
-.info-card:hover .info-share { opacity: 1; }
-.info-share:hover { background: rgba(255, 255, 255, 0.12); color: #f8fafc; }
-@media (hover: none) {
-  .info-share { opacity: 1; }  /* always visible on touch devices */
-}
 
 .info-multiplier {
   font-size: 56px;

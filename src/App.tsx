@@ -4,7 +4,7 @@ import {
   ResponsiveContainer, ReferenceLine,
   Scatter, Line, Area, ComposedChart,
 } from 'recharts';
-import { Activity, Settings2, ShieldAlert, ChevronRight, X, BookOpen, BrainCircuit, MoonStar, Share2, Sun, Moon, Activity as ActivityIcon } from 'lucide-react';
+import { Activity, Settings2, ShieldAlert, ChevronRight, X, BookOpen, BrainCircuit, MoonStar, Sun, Moon, Activity as ActivityIcon } from 'lucide-react';
 import type { HealthDomain } from './types/research.ts';
 import appData from './data/appData.json';
 
@@ -127,20 +127,9 @@ function multiplierSub(m: RiskMult): string {
     ? `exceeding ${m.thresholdH}h/day vs ≤2h · ${m.comparisons} dose comparisons`
     : `higher vs lower use · pooled from ${m.comparisons} odds ratios`;
 }
-function shareText(m: RiskMult): string {
-  return `${m.or.toFixed(1)}× the odds of ${m.outcome} — ${multiplierSub(m)}. Real odds ratios pooled from 4,000+ pediatric screen-time studies.`;
-}
 function InfographicStrip() {
   const cards = riskMultipliers.cards || [];
-  const [copied, setCopied] = useState<number | null>(null);
   if (!cards.length) return null;
-  const onShare = async (m: RiskMult, i: number) => {
-    const text = shareText(m);
-    try {
-      if (typeof navigator !== 'undefined' && navigator.share) { await navigator.share({ text }); return; }
-    } catch { return; /* user dismissed the share sheet */ }
-    try { await navigator.clipboard.writeText(text); setCopied(i); setTimeout(() => setCopied(null), 1800); } catch { /* clipboard blocked */ }
-  };
   return (
     <div style={{ marginBottom: 8 }}>
       <div className="infographic-strip fade-in-up" style={{ animationDelay: '0.2s' }}>
@@ -149,9 +138,6 @@ function InfographicStrip() {
           const color = DOMAIN_COLORS[m.domain] || '#34d399';
           return (
             <div className="info-card" key={i}>
-              <button className="info-share" onClick={() => onShare(m, i)} title="Share this stat" aria-label="Share this stat">
-                {copied === i ? 'Copied ✓' : <Share2 size={15} />}
-              </button>
               <Icon size={32} color={color} style={{ marginBottom: 16 }} />
               <div className="info-multiplier" style={{ backgroundImage: `linear-gradient(135deg, ${color}, ${color}99)` }}>{m.or.toFixed(1)}×</div>
               <div className="info-text">the odds of {m.outcome}</div>
