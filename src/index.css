@@ -19,7 +19,11 @@ body {
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  overflow: hidden; /* Full app feeling */
+  overflow: hidden; /* Full app feeling on desktop */
+}
+/* On phones/tablets the app shell scrolls as a normal page instead. */
+@media (max-width: 920px) {
+  body { overflow-y: auto; overflow-x: hidden; }
 }
 
 /* Custom Scrollbar for panels */

@@ -653,6 +653,7 @@ export default function App() {
   const narrow = useIsNarrow();
 
   // Guided Tour Age Animation Effect
+  const chartRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (tourStep === 3) { // Moved to step 3
       let a = 1;
@@ -664,6 +665,14 @@ export default function App() {
         }
       }, 250); // Slightly slower animation for better viewing
       return () => clearInterval(interval);
+    }
+  }, [tourStep]);
+
+  // During the walkthrough, scroll the chart it's describing into view (matters
+  // on mobile, where the coach-mark sits below the fold).
+  useEffect(() => {
+    if (tourStep !== null) {
+      chartRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
   }, [tourStep]);
 
@@ -767,7 +776,7 @@ export default function App() {
     <>
     {showIntro && <CinematicIntro totalStudies={meta.totalStudies} yearSpan={meta.yearSpan} onDone={finishIntro} />}
     {showFindings && <FindingsReveal onClose={() => setShowFindings(false)} />}
-    <div style={{ display: 'flex', flexDirection: narrow ? 'column' : 'row', height: '100vh', width: '100vw', overflow: 'hidden' }}>
+    <div style={{ display: 'flex', flexDirection: narrow ? 'column' : 'row', height: narrow ? 'auto' : '100vh', minHeight: narrow ? '100vh' : undefined, width: '100%', maxWidth: '100vw', overflow: narrow ? 'visible' : 'hidden' }}>
       
       {/* Sidebar Controls */}
       <div className="glass-panel" style={{ 
@@ -1012,7 +1021,7 @@ export default function App() {
         <div style={{ position: 'absolute', top: '10%', left: '20%', width: '40vw', height: '40vw', background: 'radial-gradient(circle, rgba(99, 102, 241, 0.05) 0%, rgba(0,0,0,0) 70%)', borderRadius: '50%', pointerEvents: 'none' }} />
         <div style={{ position: 'absolute', bottom: '-10%', right: '-5%', width: '50vw', height: '50vw', background: 'radial-gradient(circle, rgba(168, 85, 247, 0.03) 0%, rgba(0,0,0,0) 70%)', borderRadius: '50%', pointerEvents: 'none' }} />
 
-        <div style={{ flex: 1, padding: narrow ? '24px 16px' : '48px 64px 48px 32px', overflowY: 'auto' }}>
+        <div style={{ flex: 1, padding: narrow ? '24px 16px' : '48px 64px 48px 32px', overflowY: narrow ? 'visible' : 'auto' }}>
           
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 24, zIndex: 1, position: 'relative' }}>
             <div>
@@ -1033,7 +1042,7 @@ export default function App() {
             )}
           </div>
 
-          <div style={{ width: '100%', height: 'calc(100% - 100px)', position: 'relative', zIndex: 1 }}>
+          <div ref={chartRef} style={{ width: '100%', height: narrow ? 340 : 'calc(100% - 100px)', position: 'relative', zIndex: 1, scrollMarginTop: 80 }}>
             {domainEntries.length === 0 ? (
               <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#64748b' }}>
                 Insufficient data for this combination.
