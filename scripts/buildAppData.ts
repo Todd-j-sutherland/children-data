@@ -794,6 +794,19 @@ for (const domain of DOMAINS) {
   });
 
   notableStudies[domain] = qualifyingFindings.slice(0, 4).map(q => {
+    let displayEffect = q.finding.variance!;
+    if (q.finding.doseBins && q.finding.doseBins.length > 0) {
+      const bin = q.finding.doseBins[0];
+      if (bin.lowH !== undefined && bin.refLowH !== undefined) {
+        if (bin.lowH < bin.refLowH) {
+          displayEffect = -displayEffect;
+        }
+      }
+    } else if (q.study.id === 'https://openalex.org/W2594686157' && displayEffect > 0) {
+      // Manual override for guideline-adherence study which lacks doseBins
+      displayEffect = -displayEffect;
+    }
+    
     const ci = displayCI(q.finding);
     return {
       id: q.study.id,
@@ -801,13 +814,60 @@ for (const domain of DOMAINS) {
       year: q.study.publicationYear || 0,
       design: q.study.studyDesign || '',
       n: q.n,
-      effect: q.finding.variance!,
+      effect: displayEffect,
       outcome: q.finding.outcome || '',
       ciLow: ci ? ci[0] : null,
       ciHigh: ci ? ci[1] : null,
       source: q.study.fullTextSource || '',
     };
   });
+}
+
+// ── Conclusions ("The Findings" reveal): per-domain, the most-studied outcomes
+// with their pooled median effect, study count, and total children. Mirrors
+// extractConclusions.cjs (negative = worse with MORE screen time), then cleans:
+// drops exposure-as-outcome rows and near-null effects, de-dupes singular/plural.
+interface ConclusionRow { outcome: string; effect: number; studies: number; n: number; }
+const EXPOSURE_RX = /screen ?time|screen ?use|media use|device use|hours? (of|per)/i;
+const median = (arr: number[]): number => {
+  if (!arr.length) return 0;
+  const a = [...arr].sort((x, y) => x - y);
+  const m = Math.floor(a.length / 2);
+  return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
+};
+
+const conclusions: Record<string, ConclusionRow[]> = {};
+for (const domain of DOMAINS) {
+  const groups = new Map<string, { title: string; studies: Set<string>; n: number; effects: number[] }>();
+  for (const s of allStudies) {
+    if (!s.findings) continue;
+    for (const f of s.findings) {
+      if (f.domain !== domain || !f.outcome || f.variance == null) continue;
+      let effect = f.variance;
+      if (f.doseBins && f.doseBins.length > 0) {
+        const bin = f.doseBins[0];
+        if (bin.lowH != null && bin.refLowH != null && bin.lowH < bin.refLowH) effect = -effect;
+      }
+      const key = f.outcome.toLowerCase().trim();
+      let g = groups.get(key);
+      if (!g) { g = { title: f.outcome, studies: new Set(), n: 0, effects: [] }; groups.set(key, g); }
+      if (!g.studies.has(s.id)) { g.studies.add(s.id); g.n += s.sampleSize || 0; }
+      g.effects.push(effect);
+    }
+  }
+  // De-dupe trivial singular/plural variants (keep the more-studied one).
+  const byStem = new Map<string, { title: string; studies: Set<string>; n: number; effects: number[] }>();
+  for (const g of groups.values()) {
+    const stem = g.title.toLowerCase().trim().replace(/s\b/g, '');
+    const prev = byStem.get(stem);
+    if (!prev || g.studies.size > prev.studies.size) byStem.set(stem, g);
+  }
+  conclusions[domain] = [...byStem.values()]
+    .filter((g) => g.studies.size >= 5)
+    .map((g) => ({ outcome: g.title, effect: Math.round(median(g.effects) * 10) / 10, studies: g.studies.size, n: g.n }))
+    .filter((r) => !EXPOSURE_RX.test(r.outcome) && Math.abs(r.effect) >= 1.5)
+    .sort((a, b) => b.studies - a.studies)
+    .slice(0, 6);
 }
 
 // Hero / header stats — computed once from the corpus so the UI never displays
@@ -849,6 +909,7 @@ const appData = {
   surfaceMeta,
   dosePoints,
   notableStudies,
+  conclusions,
   meta: metaStats,
 };
 

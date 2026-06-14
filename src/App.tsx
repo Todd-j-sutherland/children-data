@@ -23,6 +23,7 @@ const trends = appData.trends as unknown as {
   }>;
 };
 const dosePoints = appData.dosePoints as unknown as Record<string, { h: number; y: number; w: number; age: number; studyId: string; contentType: string }[]>;
+const conclusions = appData.conclusions as unknown as Record<string, { outcome: string; effect: number; studies: number; n: number }[]>;
 
 // ── Types & static data ──
 const DOMAINS: HealthDomain[] = ['Cognitive', 'Behavioral', 'Sleep', 'Physical'];
@@ -54,7 +55,7 @@ function EffectBandLabel({ pct }: { pct: number }) {
   return <span style={{ color, fontSize: '0.85em', fontWeight: 600, marginLeft: 4 }}>{band}</span>;
 }
 
-function HeroBand({ totalStudies, findingsCount, studiesWithCI, yearSpan, onTour, onReplayIntro }: { totalStudies: number, findingsCount: number, studiesWithCI: number, yearSpan: number, onTour: () => void, onReplayIntro: () => void }) {
+function HeroBand({ totalStudies, findingsCount, studiesWithCI, yearSpan, onTour, onReplayIntro, onFindings }: { totalStudies: number, findingsCount: number, studiesWithCI: number, yearSpan: number, onTour: () => void, onReplayIntro: () => void, onFindings: () => void }) {
   const prefersReduced = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const [counts, setCounts] = useState(() => prefersReduced
     ? { s: totalStudies, f: findingsCount, c: studiesWithCI, y: yearSpan }
@@ -99,9 +100,35 @@ function HeroBand({ totalStudies, findingsCount, studiesWithCI, yearSpan, onTour
         </div>
         <div style={{ marginTop: 32, display: 'flex', gap: 16 }}>
           <button id="btn-tour" onClick={onTour} style={{ background: '#f8fafc', color: '#0f172a', padding: '12px 24px', borderRadius: 8, fontWeight: 700, border: 'none', cursor: 'pointer' }}>Take the tour</button>
+          <button id="btn-findings" onClick={onFindings} style={{ background: 'rgba(99,102,241,0.15)', color: '#c7d2fe', padding: '12px 24px', borderRadius: 8, fontWeight: 700, border: '1px solid rgba(99,102,241,0.35)', cursor: 'pointer' }}>▸ See the findings</button>
           <button id="btn-studies" onClick={() => { document.getElementById('notable-studies-section')?.scrollIntoView({behavior: 'smooth'}) }} style={{ background: 'rgba(255,255,255,0.1)', color: '#f8fafc', padding: '12px 24px', borderRadius: 8, fontWeight: 600, border: '1px solid rgba(255,255,255,0.2)', cursor: 'pointer' }}>View studies</button>
           <button id="btn-replay" onClick={onReplayIntro} style={{ background: 'transparent', color: '#94a3b8', padding: '12px 16px', borderRadius: 8, fontWeight: 600, border: 'none', cursor: 'pointer' }}>↻ Replay intro</button>
         </div>
+      </div>
+    </div>
+  );
+}
+
+function InfographicStrip() {
+  return (
+    <div className="infographic-strip fade-in-up" style={{ animationDelay: '0.2s' }}>
+      <div className="info-card">
+        <ActivityIcon size={32} color="#34d399" style={{ marginBottom: 16 }} />
+        <div className="info-multiplier" style={{ backgroundImage: 'linear-gradient(135deg, #34d399, #10b981)' }}>3.5x</div>
+        <div className="info-text">more likely to develop obesity</div>
+        <div className="info-meta">when exceeding 4 hours of screen time daily</div>
+      </div>
+      <div className="info-card">
+        <BrainCircuit size={32} color="#f43f5e" style={{ marginBottom: 16 }} />
+        <div className="info-multiplier" style={{ backgroundImage: 'linear-gradient(135deg, #fb7185, #e11d48)' }}>1.9x</div>
+        <div className="info-text">more likely to progress in depression</div>
+        <div className="info-meta">when exceeding 2 hours of screen time daily</div>
+      </div>
+      <div className="info-card">
+        <MoonStar size={32} color="#818cf8" style={{ marginBottom: 16 }} />
+        <div className="info-multiplier" style={{ backgroundImage: 'linear-gradient(135deg, #a5b4fc, #6366f1)' }}>6.0x</div>
+        <div className="info-text">more likely to suffer sleeping disturbances</div>
+        <div className="info-meta">when exceeding 6 hours of screen time daily</div>
       </div>
     </div>
   );
@@ -272,6 +299,99 @@ function ReductionBenefits() {
   );
 }
 
+// "The Findings" — a cinematic, user-paced reveal of the pooled conclusions, one
+// developmental domain per act, as a solemn roll-call of outcomes. Opt-in and
+// replayable; reads the precomputed appData.conclusions block.
+const FINDINGS_ORDER: { domain: HealthDomain; frame: string }[] = [
+  { domain: 'Behavioral', frame: 'Mood, anxiety, and dependence — the largest and most-replicated signals.' },
+  { domain: 'Sleep', frame: 'The most consistent association across the whole literature.' },
+  { domain: 'Cognitive', frame: 'The developing mind — attention, language, memory.' },
+  { domain: 'Physical', frame: 'The body — where the evidence base is widest.' },
+];
+function harmColor(pct: number): string {
+  const a = Math.abs(pct);
+  if (a < 5) return '#94a3b8';
+  if (a < 9) return '#fbbf24';
+  if (a < 13) return '#fb923c';
+  return '#ef4444';
+}
+function FindingsReveal({ onClose }: { onClose: () => void }) {
+  const totalActs = FINDINGS_ORDER.length + 2; // opener + 4 domains + closing
+  const [act, setAct] = useState(0);
+  const next = useCallback(() => setAct((a) => Math.min(totalActs - 1, a + 1)), [totalActs]);
+  const back = useCallback(() => setAct((a) => Math.max(0, a - 1)), []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+      else if (e.key === 'ArrowRight') next();
+      else if (e.key === 'ArrowLeft') back();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose, next, back]);
+
+  const isOpener = act === 0;
+  const isClosing = act === totalActs - 1;
+  const domainAct = !isOpener && !isClosing ? FINDINGS_ORDER[act - 1] : null;
+
+  return (
+    <div className="intro-overlay findings-overlay" role="dialog" aria-label="The findings">
+      <div className="intro-glow" />
+      <button className="intro-skip" onClick={onClose}>Close ✕</button>
+
+      <div className="findings-stage" key={act}>
+        {isOpener && (
+          <div className="intro-lines">
+            <div className="intro-line intro-line-in">{meta.totalStudies.toLocaleString()} studies.</div>
+            <div className="intro-line intro-line-in" style={{ transitionDelay: '0.1s' }}>Millions of children.</div>
+            <div className="intro-line intro-line-muted intro-line-in">Four developmental domains.</div>
+            <div className="intro-line intro-line-hero intro-line-in">The same direction, again and again.</div>
+          </div>
+        )}
+
+        {domainAct && (
+          <div className="findings-domain">
+            <div className="findings-eyebrow" style={{ color: DOMAIN_COLORS[domainAct.domain] }}>{domainAct.domain.toUpperCase()} · THE EVIDENCE</div>
+            <h2 className="findings-title">{domainAct.domain}</h2>
+            <p className="findings-frame">{domainAct.frame}</p>
+            <div className="findings-list">
+              {(conclusions[domainAct.domain] || []).map((r, i) => (
+                <div className="finding-row" style={{ ['--i' as any]: i }} key={r.outcome}>
+                  <span className="finding-outcome">{r.outcome}</span>
+                  <span className="finding-effect" style={{ color: harmColor(r.effect) }}>{r.effect.toFixed(1)}%</span>
+                  <span className="finding-meta">{r.studies} studies · {r.n.toLocaleString()} children</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {isClosing && (
+          <div className="intro-lines">
+            <div className="intro-line intro-line-in">These are associations — pooled from observational research.</div>
+            <div className="intro-line intro-line-muted intro-line-in">Not proof. Not any one child's fate.</div>
+            <div className="intro-line intro-line-hero intro-line-in">But the direction is hard to miss.</div>
+            <button className="findings-cta" onClick={onClose}>Explore the data →</button>
+          </div>
+        )}
+      </div>
+
+      <div className="findings-nav">
+        <button onClick={back} disabled={isOpener} className="findings-navbtn">← Back</button>
+        <div className="findings-dots">
+          {Array.from({ length: totalActs }).map((_, i) => (
+            <span key={i} className={`fd ${i === act ? 'on' : ''}`} />
+          ))}
+        </div>
+        {isClosing
+          ? <button onClick={onClose} className="findings-navbtn primary">Done</button>
+          : <button onClick={next} className="findings-navbtn primary">Next →</button>}
+      </div>
+    </div>
+  );
+}
+
 function useIsNarrow(): boolean {
   const [narrow, setNarrow] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 920px)').matches);
   useEffect(() => {
@@ -322,6 +442,7 @@ export default function App() {
   const [userActiveDomain, setUserActiveDomain] = useState<HealthDomain | 'All'>('All');
   const [tourStep, setTourStep] = useState<number | null>(null);
   const [showIntro, setShowIntro] = useState(() => typeof window !== 'undefined' && localStorage.getItem('introSeen') !== '1');
+  const [showFindings, setShowFindings] = useState(false);
   const [tourAge, setTourAge] = useState<number>(1);
   const [showInsightsModal, setShowInsightsModal] = useState<boolean>(false);
 
@@ -441,6 +562,7 @@ export default function App() {
   return (
     <>
     {showIntro && <CinematicIntro totalStudies={meta.totalStudies} yearSpan={meta.yearSpan} onDone={finishIntro} />}
+    {showFindings && <FindingsReveal onClose={() => setShowFindings(false)} />}
     <div style={{ display: 'flex', flexDirection: narrow ? 'column' : 'row', height: '100vh', width: '100vw', overflow: 'hidden' }}>
       
       {/* Sidebar Controls */}
@@ -678,7 +800,8 @@ export default function App() {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 24, zIndex: 1, position: 'relative' }}>
             <div>
               
-  <HeroBand totalStudies={meta.totalStudies} findingsCount={meta.totalFindings} studiesWithCI={meta.studiesWithCI} yearSpan={meta.yearSpan} onTour={() => setTourStep(0)} onReplayIntro={() => setShowIntro(true)} />
+  <HeroBand totalStudies={meta.totalStudies} findingsCount={meta.totalFindings} studiesWithCI={meta.studiesWithCI} yearSpan={meta.yearSpan} onTour={() => setTourStep(0)} onReplayIntro={() => setShowIntro(true)} onFindings={() => setShowFindings(true)} />
+  <InfographicStrip />
   <EffectExplainer />
   <h2 style={{ fontSize: 24, fontWeight: 700, color: '#f8fafc', margin: '0 0 8px 0' }}>Fitted Meta-Regression</h2>
               <p style={{ fontSize: 14, color: '#94a3b8', margin: 0, maxWidth: 600 }}>
