@@ -1057,12 +1057,6 @@ export default function App() {
                 Each dot represents one within-study comparison of a higher-use category vs a low-use baseline. The lines show the weighted least squares trend per domain.
               </p>
             </div>
-            {!narrow && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'rgba(244, 63, 94, 0.1)', border: '1px solid rgba(244, 63, 94, 0.2)', padding: '8px 16px', borderRadius: 30 }}>
-                <ShieldAlert size={16} color="#f43f5e" />
-                <span style={{ fontSize: 12, fontWeight: 600, color: '#fda4af' }}>Observational evidence</span>
-              </div>
-            )}
           </div>
 
           <div ref={chartRef} style={{ width: '100%', height: narrow ? 340 : 'calc(100% - 100px)', position: 'relative', zIndex: 1, scrollMarginTop: 80 }}>
