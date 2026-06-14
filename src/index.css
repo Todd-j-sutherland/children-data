@@ -48,6 +48,12 @@
   --cta-bg: #0f172a;
   --cta-fg: #f8fafc;
   --scrollbar: rgba(15, 23, 42, 0.18);
+  --c-indigo: #4338ca;
+  --c-sky: #0369a1;
+  --c-emerald: #047857;
+  --c-amber: #b45309;
+  --c-rose: #be123c;
+  --c-link: #4f46e5;
 }
 /* Auto light when the OS prefers it AND the user hasn't manually picked. */
 @media (prefers-color-scheme: light) {
@@ -68,6 +74,12 @@
     --cta-bg: #0f172a;
     --cta-fg: #f8fafc;
     --scrollbar: rgba(15, 23, 42, 0.18);
+    --c-indigo: #4338ca;
+    --c-sky: #0369a1;
+    --c-emerald: #047857;
+    --c-amber: #b45309;
+    --c-rose: #be123c;
+    --c-link: #4f46e5;
   }
 }
 
@@ -579,7 +591,6 @@ input[type=range]:focus {
   background: linear-gradient(90deg, transparent, rgba(255,255,255,0.15), transparent);
 }
 
-
 .info-multiplier {
   font-size: 56px;
   font-weight: 900;
@@ -603,4 +614,57 @@ input[type=range]:focus {
   font-size: 13px;
   color: #94a3b8;
   font-weight: 500;
+}
+
+/* Visualization Tabs */
+.viz-tab-active {
+  background: var(--cta-bg);
+  color: var(--cta-fg);
+  border: none;
+  padding: 6px 16px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.viz-tab-inactive {
+  background: transparent;
+  color: var(--text-muted);
+  border: none;
+  padding: 6px 16px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.viz-tab-inactive:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+/* Forest Plot */
+.forest-row:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+.forest-tooltip {
+  position: absolute;
+  top: -40px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(15, 23, 42, 0.95);
+  border: 1px solid var(--border);
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: #fff;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s;
+  z-index: 100;
+}
+.forest-plot-area:hover .forest-tooltip {
+  opacity: 1;
 }

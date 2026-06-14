@@ -2,7 +2,7 @@ import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import {
   XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip,
   ResponsiveContainer, ReferenceLine,
-  Scatter, Line, Area, ComposedChart,
+  Scatter, Line, Area, ComposedChart, ScatterChart
 } from 'recharts';
 import { Activity, Settings2, ShieldAlert, ChevronRight, X, BookOpen, BrainCircuit, MoonStar, Sun, Moon, Activity as ActivityIcon } from 'lucide-react';
 import type { HealthDomain } from './types/research.ts';
@@ -63,7 +63,7 @@ function effectBand(pct: number) {
 
 function EffectBandLabel({ pct }: { pct: number }) {
   const band = effectBand(pct);
-  const color = band === 'negligible' ? 'var(--text-muted)' : band === 'small' ? '#34d399' : band === 'moderate' ? '#fbbf24' : '#ef4444';
+  const color = band === 'negligible' ? 'var(--text-muted)' : band === 'small' ? 'var(--c-emerald)' : band === 'moderate' ? 'var(--c-amber)' : '#ef4444';
   return <span style={{ color, fontSize: '0.85em', fontWeight: 600, marginLeft: 4 }}>{band}</span>;
 }
 
@@ -196,8 +196,8 @@ function EffectExplainer() {
           <p style={{ margin: '0 0 16px' }}>Each number is a <strong>standardized effect size</strong> — how far the average outcome shifts, in pooled standard-deviation units, not a probability. Negative = worse outcomes associated with more screen time.</p>
           <div style={{ display: 'flex', gap: 12, background: 'var(--surface-sunken)', padding: '12px 16px', borderRadius: 8, marginBottom: 16, fontWeight: 600, flexWrap: 'wrap' }}>
             <span style={{ color: 'var(--text-muted)' }}>&lt;5% negligible</span> · 
-            <span style={{ color: '#34d399' }}>5–12% small</span> · 
-            <span style={{ color: '#fbbf24' }}>12–20% moderate</span> · 
+            <span style={{ color: 'var(--c-emerald)' }}>5–12% small</span> ·
+            <span style={{ color: 'var(--c-amber)' }}>12–20% moderate</span> ·
             <span style={{ color: '#ef4444' }}>&gt;20% large</span>
           </div>
           <p style={{ margin: '0 0 16px' }}>A real-life way to picture it: a <strong>small</strong> effect (~−8%) is roughly nudging a child from the middle of the pack (50th percentile) to about the 42nd on that outcome; a <strong>moderate</strong> effect (~−15%) to about the 30th. Group averages — not any one child's destiny.</p>
@@ -210,40 +210,181 @@ function EffectExplainer() {
 
 const notableStudies = (appData as any).notableStudies;
 
+function ForestPlot({ domains }: { domains: string[] }) {
+  const studies = useMemo(() => {
+    const list: any[] = [];
+    domains.forEach(d => {
+      (notableStudies[d] || []).forEach((s: any) => list.push({ ...s, domain: d }));
+    });
+    // Sort by effect size (worst to best)
+    return list.sort((a, b) => a.effect - b.effect);
+  }, [domains]);
+
+  if (!studies.length) return null;
+
+  return (
+    <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 16, padding: '24px 0', overflowX: 'auto' }}>
+      <div style={{ minWidth: 800 }}>
+        {/* Header */}
+        <div style={{ display: 'grid', gridTemplateColumns: '250px 1fr', padding: '0 24px', marginBottom: 16, color: 'var(--text-muted)', fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+          <div>Study</div>
+          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+            <span>Negative Effect (Worse)</span>
+            <span>0</span>
+            <span>Positive Effect</span>
+          </div>
+        </div>
+
+        {/* Plot area */}
+        <div style={{ position: 'relative' }}>
+          {/* Zero line */}
+          <div style={{ position: 'absolute', top: 0, bottom: 0, left: 'calc(250px + 75%)', width: 2, background: 'var(--border-strong)', zIndex: 1 }} />
+          
+          {studies.map(s => {
+            // Map -30% to +10% across the 1fr container. Width is 100%. 0 is at 75%.
+            const mapX = (val: number) => Math.max(0, Math.min(100, 75 + (val / 40) * 100));
+            const leftX = mapX(s.ciLow ?? s.effect);
+            const rightX = mapX(s.ciHigh ?? s.effect);
+            const midX = mapX(s.effect);
+            const color = DOMAIN_COLORS[s.domain] || '#34d399';
+
+            return (
+              <div key={s.id} className="forest-row" style={{ display: 'grid', gridTemplateColumns: '250px 1fr', padding: '8px 24px', borderBottom: '1px solid var(--border-faint)', alignItems: 'center', position: 'relative', zIndex: 2 }}>
+                <div style={{ paddingRight: 16, overflow: 'hidden' }}>
+                  <a href={s.id} target="_blank" rel="noreferrer" style={{ color: 'var(--text)', fontSize: 13, textDecoration: 'none', display: 'block', whiteSpace: 'nowrap', textOverflow: 'ellipsis', overflow: 'hidden' }} title={s.title}>
+                    {s.title}
+                  </a>
+                  <div style={{ fontSize: 11, color: 'var(--text-faint)', marginTop: 4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>n={s.n.toLocaleString()} · {s.outcome}</div>
+                </div>
+                <div style={{ position: 'relative', height: 24 }} className="forest-plot-area">
+                  {s.ciLow != null && s.ciHigh != null && (
+                    <div style={{ position: 'absolute', top: 11, left: `${leftX}%`, width: `${rightX - leftX}%`, height: 2, background: color, opacity: 0.5 }} />
+                  )}
+                  <div style={{ position: 'absolute', top: 8, left: `${midX}%`, width: 8, height: 8, borderRadius: 2, background: color, transform: 'translateX(-50%)', boxShadow: `0 0 8px ${color}80` }} />
+                  {/* Tooltip on hover */}
+                  <div className="forest-tooltip glass-panel fade-in-up">
+                    <strong style={{ color }}>{s.effect > 0 ? '+' : ''}{s.effect.toFixed(1)}%</strong>
+                    {s.ciLow != null && ` (95% CI: ${s.ciLow.toFixed(1)} to ${s.ciHigh!.toFixed(1)})`}
+                    <br/><span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{s.design} · n={s.n.toLocaleString()}</span>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function BeeswarmPlot({ domains }: { domains: string[] }) {
+  const data = useMemo(() => {
+    let pts: any[] = [];
+    domains.forEach(d => {
+      const arr = dosePoints[d] || [];
+      // Jitter the Y axis randomly. Take every Nth dot to prevent extreme overplotting.
+      arr.forEach((pt, i) => {
+        if (i % Math.max(1, Math.ceil(arr.length / 500)) === 0) {
+          pts.push({
+            x: pt.y,
+            y: Math.random() * 100 - 50, // random jitter for height
+            domain: d,
+            w: pt.w,
+            age: pt.age
+          });
+        }
+      });
+    });
+    return pts;
+  }, [domains]);
+
+  if (!data.length) return null;
+
+  return (
+    <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 16, padding: '24px', height: 400 }}>
+      <p style={{ color: 'var(--text-muted)', fontSize: 13, marginBottom: 16, textAlign: 'center' }}>
+        Each dot is an individual measurement from a study. The "mountain" shows where the vast majority of findings cluster.
+      </p>
+      <ResponsiveContainer width="100%" height="100%">
+        <ScatterChart margin={{ top: 20, right: 20, bottom: 20, left: 20 }}>
+          <CartesianGrid strokeDasharray="3 3" stroke="var(--border-faint)" vertical={false} />
+          <XAxis type="number" dataKey="x" name="Effect Size" domain={[-30, 10]} stroke="var(--text-faint)" tickFormatter={(val) => `${val}%`} />
+          <YAxis type="number" dataKey="y" name="Jitter" domain={[-60, 60]} hide />
+          <RechartsTooltip 
+            cursor={{ strokeDasharray: '3 3' }}
+            content={({ active, payload }) => {
+              if (active && payload && payload.length) {
+                const d = payload[0].payload;
+                return (
+                  <div style={{ background: 'rgba(15, 23, 42, 0.95)', border: '1px solid var(--border)', padding: '8px 12px', borderRadius: 8, fontSize: 12, color: '#fff' }}>
+                    <strong>{d.domain}</strong><br/>
+                    Effect: {d.x.toFixed(1)}%<br/>
+                    Age: {d.age}y
+                  </div>
+                );
+              }
+              return null;
+            }}
+          />
+          <ReferenceLine x={0} stroke="var(--border-strong)" strokeDasharray="3 3" />
+          {domains.map(d => (
+            <Scatter key={d} name={d} data={data.filter(pt => pt.domain === d)} fill={DOMAIN_COLORS[d]} opacity={0.6} />
+          ))}
+        </ScatterChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
 function NotableStudiesShowcase({ activeDomain }: { activeDomain: string }) {
+  const [activeTab, setActiveTab] = useState<'cards' | 'forest' | 'beeswarm'>('forest');
   const domains = activeDomain === 'All' ? Object.keys(notableStudies) : [activeDomain];
+
   return (
     <div id="notable-studies-section" style={{ marginTop: 48, paddingBottom: 64 }}>
-      <h3 style={{ color: 'var(--text)', fontSize: 20, marginBottom: 8 }}>Notable Studies</h3>
-      <p style={{ color: 'var(--text-muted)', fontSize: 14, marginBottom: 24 }}>The most-cited, large, full-text studies behind these domains — every number above traces back to studies like these.</p>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 24, flexWrap: 'wrap', gap: 16 }}>
+        <div>
+          <h3 style={{ color: 'var(--text)', fontSize: 20, marginBottom: 8 }}>Notable Studies Explorer</h3>
+          <p style={{ color: 'var(--text-muted)', fontSize: 14, margin: 0 }}>The most-cited, large, full-text studies behind these domains.</p>
+        </div>
+        <div style={{ display: 'flex', background: 'var(--surface)', padding: 4, borderRadius: 12, border: '1px solid var(--border)' }}>
+          <button onClick={() => setActiveTab('forest')} className={activeTab === 'forest' ? 'viz-tab-active' : 'viz-tab-inactive'}>Forest Plot</button>
+          <button onClick={() => setActiveTab('beeswarm')} className={activeTab === 'beeswarm' ? 'viz-tab-active' : 'viz-tab-inactive'}>Beeswarm</button>
+          <button onClick={() => setActiveTab('cards')} className={activeTab === 'cards' ? 'viz-tab-active' : 'viz-tab-inactive'}>Cards</button>
+        </div>
+      </div>
       
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 16 }}>
-        {domains.map(d => (notableStudies[d] || []).map((s: any) => (
-          <div key={s.id} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: 16 }}>
-            <div style={{ color: DOMAIN_COLORS[d as keyof typeof DOMAIN_COLORS] || '#fff', fontSize: 12, fontWeight: 700, marginBottom: 8, textTransform: 'uppercase' }}>{d}</div>
-            <a href={s.id} target="_blank" rel="noreferrer" style={{ color: 'var(--text)', fontSize: 15, fontWeight: 600, textDecoration: 'none', display: 'block', marginBottom: 12, lineHeight: 1.4 }}>
-              {s.title} ↗
-            </a>
-            <div style={{ display: 'flex', gap: 8, fontSize: 12, color: 'var(--text-muted)', marginBottom: 16, flexWrap: 'wrap' }}>
-              <span>{s.year}</span> · 
-              <span style={{ background: 'var(--border)', padding: '2px 6px', borderRadius: 4 }}>{s.design}</span> · 
-              <span>n={s.n.toLocaleString()}</span>
-            </div>
-            <div style={{ background: 'var(--surface-sunken)', padding: '8px 12px', borderRadius: 8, display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <span style={{ fontWeight: 700, color: s.effect < 0 ? '#f43f5e' : '#34d399' }}>{s.effect > 0 ? '+' : ''}{s.effect.toFixed(1)}%</span>
-              <span style={{ fontSize: 13, color: 'var(--text-soft)' }}>on {s.outcome}</span>
-              {s.ciLow != null && s.ciHigh != null && (
-                <span style={{ fontSize: 11, color: 'var(--text-faint)' }}>95% CI {s.ciLow.toFixed(1)} to {s.ciHigh.toFixed(1)}</span>
+      {activeTab === 'forest' && <ForestPlot domains={domains} />}
+      {activeTab === 'beeswarm' && <BeeswarmPlot domains={domains} />}
+      {activeTab === 'cards' && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 16 }}>
+          {domains.map(d => (notableStudies[d] || []).map((s: any) => (
+            <div key={s.id} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: 16 }}>
+              <div style={{ color: DOMAIN_COLORS[d as keyof typeof DOMAIN_COLORS] || '#fff', fontSize: 12, fontWeight: 700, marginBottom: 8, textTransform: 'uppercase' }}>{d}</div>
+              <a href={s.id} target="_blank" rel="noreferrer" style={{ color: 'var(--text)', fontSize: 15, fontWeight: 600, textDecoration: 'none', display: 'block', marginBottom: 12, lineHeight: 1.4 }}>
+                {s.title} ↗
+              </a>
+              <div style={{ display: 'flex', gap: 8, fontSize: 12, color: 'var(--text-muted)', marginBottom: 16, flexWrap: 'wrap' }}>
+                <span>{s.year}</span> · 
+                <span style={{ background: 'var(--border)', padding: '2px 6px', borderRadius: 4 }}>{s.design}</span> · 
+                <span>n={s.n.toLocaleString()}</span>
+              </div>
+              <div style={{ background: 'var(--surface-sunken)', padding: '8px 12px', borderRadius: 8, display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span style={{ fontWeight: 700, color: s.effect < 0 ? 'var(--c-rose)' : 'var(--c-emerald)' }}>{s.effect > 0 ? '+' : ''}{s.effect.toFixed(1)}%</span>
+                <span style={{ fontSize: 13, color: 'var(--text-soft)' }}>on {s.outcome}</span>
+                {s.ciLow != null && s.ciHigh != null && (
+                  <span style={{ fontSize: 11, color: 'var(--text-faint)' }}>95% CI {s.ciLow.toFixed(1)} to {s.ciHigh.toFixed(1)}</span>
+                )}
+              </div>
+              {s.effect > 0 && (
+                <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 8, lineHeight: 1.5 }}>
+                  <span style={{ color: 'var(--c-emerald)' }}>ⓘ</span> Positive: this study linked <em>more</em> screen time to a <em>better</em> result here — an uncommon, often-confounded direction. Most findings run the other way.
+                </div>
               )}
             </div>
-            {s.effect > 0 && (
-              <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 8, lineHeight: 1.5 }}>
-                <span style={{ color: '#34d399' }}>ⓘ</span> Positive: this study linked <em>more</em> screen time to a <em>better</em> result here — an uncommon, often-confounded direction. Most findings run the other way.
-              </div>
-            )}
-          </div>
-        )))}
-      </div>
+          )))}
+        </div>
+      )}
     </div>
   );
 }
@@ -313,17 +454,18 @@ function ContentTypeBreakdown() {
     <div style={{ marginTop: 40 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 8, flexWrap: 'wrap' }}>
         <h3 style={{ color: 'var(--text)', fontSize: 20, margin: 0 }}>Not all screen time is equal</h3>
-        <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', color: '#fbbf24', background: 'rgba(251,191,36,0.12)', border: '1px solid rgba(251,191,36,0.25)', padding: '3px 10px', borderRadius: 20 }}>what, not just how much</span>
+        <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', color: 'var(--c-amber)', background: 'rgba(251,191,36,0.12)', border: '1px solid rgba(251,191,36,0.25)', padding: '3px 10px', borderRadius: 20 }}>what, not just how much</span>
       </div>
       <p style={{ color: 'var(--text-muted)', fontSize: 14, marginBottom: 20, maxWidth: 760, lineHeight: 1.6 }}>
-        The <em>kind</em> of screen time matters as much as the amount. Pooled median effect by media type across the corpus — <strong style={{ color: '#34d399' }}>educational media trends positive</strong>, while passive and mobile use trend most negative.
+        The <em>kind</em> of screen time matters as much as the amount. Pooled median effect by media type across the corpus — <strong style={{ color: 'var(--c-emerald)' }}>educational media trends positive</strong>, while passive and mobile use trend most negative.
       </p>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         {contentTypes.map((c) => {
           const nearZero = Math.abs(c.median) < 1; // measured but essentially no effect (e.g. tablet)
           const pct = (Math.abs(c.median) / maxAbs) * 50; // half-width for diverging
           const neg = c.median < 0;
-          const color = nearZero ? 'var(--text-muted)' : c.median > 1 ? '#34d399' : harmColor(c.median);
+          const barColor = nearZero ? 'var(--text-muted)' : c.median > 1 ? 'var(--c-emerald)' : harmColor(c.median);
+          const textColor = nearZero ? 'var(--text-muted)' : c.median > 1 ? 'var(--c-emerald)' : 'var(--text)';
           return (
             <div key={c.type} className="ct-row">
               <span style={{ fontSize: 13, color: 'var(--text-2)', fontWeight: 600 }} className="ct-label">{CONTENT_NAME[c.type] || c.type}</span>
@@ -332,10 +474,10 @@ function ContentTypeBreakdown() {
                 {nearZero ? (
                   <div style={{ position: 'absolute', left: '50%', top: '50%', width: 10, height: 10, marginLeft: -5, marginTop: -5, borderRadius: '50%', background: 'var(--text-muted)', opacity: 0.7 }} title="measured, no clear effect" />
                 ) : (
-                  <div style={{ position: 'absolute', top: 3, bottom: 3, borderRadius: 4, background: color, opacity: 0.85, ...(neg ? { right: '50%', width: `${pct}%` } : { left: '50%', width: `${pct}%` }) }} />
+                  <div style={{ position: 'absolute', top: 3, bottom: 3, borderRadius: 4, background: barColor, opacity: 0.85, ...(neg ? { right: '50%', width: `${pct}%` } : { left: '50%', width: `${pct}%` }) }} />
                 )}
               </div>
-              <span style={{ fontSize: 13, fontWeight: 700, color, fontVariantNumeric: 'tabular-nums', textAlign: 'right' }}>{nearZero ? '≈0%' : `${c.median > 0 ? '+' : ''}${c.median.toFixed(1)}%`}
+              <span style={{ fontSize: 13, fontWeight: 700, color: textColor, fontVariantNumeric: 'tabular-nums', textAlign: 'right' }}>{nearZero ? '≈0%' : `${c.median > 0 ? '+' : ''}${c.median.toFixed(1)}%`}
                 <span style={{ fontSize: 10, color: 'var(--text-faint)', fontWeight: 500, display: 'block' }}>{nearZero ? `no clear effect · ${c.studies} studies` : `${c.studies} studies`}</span>
               </span>
             </div>
@@ -357,7 +499,7 @@ function DesignEvidence() {
     <div style={{ marginTop: 40 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 8, flexWrap: 'wrap' }}>
         <h3 style={{ color: 'var(--text)', fontSize: 20, margin: 0 }}>What the stronger designs show</h3>
-        <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', color: '#7dd3fc', background: 'rgba(56,189,248,0.12)', border: '1px solid rgba(56,189,248,0.25)', padding: '3px 10px', borderRadius: 20 }}>cause vs correlation</span>
+        <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', color: 'var(--c-sky)', background: 'rgba(56,189,248,0.12)', border: '1px solid rgba(56,189,248,0.25)', padding: '3px 10px', borderRadius: 20 }}>cause vs correlation</span>
       </div>
       <p style={{ color: 'var(--text-muted)', fontSize: 14, marginBottom: 20, maxWidth: 760, lineHeight: 1.6 }}>
         {totals.crossSectional.toLocaleString()} of the studies are <strong>cross-sectional</strong> — a single snapshot that can't tell whether screens cause the outcome or just travel with it. <strong>{totals.cohort}</strong> prospective cohorts and <strong>{totals.rct}</strong> randomised trials test it more rigorously. Below, each domain's cohort median sits beside its cross-sectional median — in most domains the snapshot <em>overstates</em> the effect.
@@ -372,7 +514,7 @@ function DesignEvidence() {
               <div style={{ color: DOMAIN_COLORS[dom], fontSize: 13, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 14 }}>{dom}</div>
               <div style={{ display: 'flex', gap: 16 }}>
                 <div style={{ flex: 1 }}>
-                  <div style={{ fontSize: 22, fontWeight: 800, color: '#7dd3fc', fontVariantNumeric: 'tabular-nums' }}>{x.cohortMedian != null ? `${x.cohortMedian}%` : '—'}</div>
+                  <div style={{ fontSize: 22, fontWeight: 800, color: 'var(--c-sky)', fontVariantNumeric: 'tabular-nums' }}>{x.cohortMedian != null ? `${x.cohortMedian}%` : '—'}</div>
                   <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>prospective cohorts</div>
                   <div style={{ fontSize: 11, color: 'var(--text-faint)' }}>{x.cohortStudies} studies</div>
                 </div>
@@ -384,7 +526,7 @@ function DesignEvidence() {
                 </div>
               </div>
               {x.cohortMedian != null && x.csMedian != null && (
-                <div style={{ fontSize: 11, color: stronger ? '#6ee7b7' : '#fbbf24', marginTop: 12 }}>
+                <div style={{ fontSize: 11, color: stronger ? 'var(--c-emerald)' : 'var(--c-amber)', marginTop: 12 }}>
                   {stronger ? '↓ snapshot overstates the effect' : '↑ holds up under prospective data'}
                 </div>
               )}
@@ -418,9 +560,10 @@ function DesignEvidence() {
 // Evidence-quality signal: a transparent, GRADE-inspired grade per conclusion,
 // from how many studies, whether stronger designs (RCT/cohort) back it, and how
 // consistent the effects are. Reads the precomputed appData.conclusions block.
-const GRADE_COLOR: Record<string, string> = { High: '#34d399', Moderate: '#fbbf24', Low: '#fb923c', 'Very Low': 'var(--text-muted)' };
+// Mid-tone hexes so the alpha-concat badge (c+'1f'/c+'55') reads on BOTH themes.
+const GRADE_COLOR: Record<string, string> = { High: '#10b981', Moderate: '#d97706', Low: '#ea580c', 'Very Low': '#64748b' };
 function GradeBadge({ grade }: { grade: string }) {
-  const c = GRADE_COLOR[grade] || 'var(--text-muted)';
+  const c = GRADE_COLOR[grade] || '#64748b';
   return <span style={{ fontSize: 11, fontWeight: 700, color: c, background: c + '1f', border: `1px solid ${c}55`, padding: '2px 8px', borderRadius: 12, whiteSpace: 'nowrap' }}>{grade}</span>;
 }
 function EvidenceQuality() {
@@ -428,7 +571,7 @@ function EvidenceQuality() {
     <div style={{ marginTop: 40 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 8, flexWrap: 'wrap' }}>
         <h3 style={{ color: 'var(--text)', fontSize: 20, margin: 0 }}>How strong is the evidence?</h3>
-        <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', color: '#c7d2fe', background: 'rgba(99,102,241,0.12)', border: '1px solid rgba(99,102,241,0.25)', padding: '3px 10px', borderRadius: 20 }}>not all findings are equal</span>
+        <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', color: 'var(--c-indigo)', background: 'rgba(99,102,241,0.12)', border: '1px solid rgba(99,102,241,0.25)', padding: '3px 10px', borderRadius: 20 }}>not all findings are equal</span>
       </div>
       <p style={{ color: 'var(--text-muted)', fontSize: 14, marginBottom: 20, maxWidth: 760, lineHeight: 1.6 }}>
         Each outcome carries a grade combining three things: <strong>how many studies</strong> measured it, whether <strong>stronger designs</strong> (randomised trials / prospective cohorts) back it rather than one-off cross-sections, and how <strong>consistent</strong> the results are. It's a GRADE-inspired signal, not a formal GRADE rating — but it's honest about where the evidence is solid and where it's thin.
@@ -485,7 +628,7 @@ function ReductionBenefits() {
     <div style={{ marginTop: 40 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 8, flexWrap: 'wrap' }}>
         <h3 style={{ color: 'var(--text)', fontSize: 20, margin: 0 }}>What cutting back can do</h3>
-        <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', color: '#6ee7b7', background: 'rgba(52,211,153,0.12)', border: '1px solid rgba(52,211,153,0.25)', padding: '3px 10px', borderRadius: 20 }}>the upside, in reverse</span>
+        <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', color: 'var(--c-emerald)', background: 'rgba(52,211,153,0.12)', border: '1px solid rgba(52,211,153,0.25)', padding: '3px 10px', borderRadius: 20 }}>the upside, in reverse</span>
       </div>
       <p style={{ color: 'var(--text-muted)', fontSize: 14, marginBottom: 24, maxWidth: 720, lineHeight: 1.6 }}>
         The same evidence read backwards: across these studies, children in lower-screen-time groups tended to fare better. Each card shows what trimming <strong>one hour a day</strong> is associated with — pooled and observational, a group average rather than a promise for any one child.
@@ -498,8 +641,8 @@ function ReductionBenefits() {
               <span style={{ color: 'var(--text-2)', fontWeight: 600, fontSize: 13 }}>{r.domain}</span>
             </div>
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
-              <span style={{ fontSize: 30, fontWeight: 800, color: '#34d399', fontVariantNumeric: 'tabular-nums' }}>+{Math.abs(r.perHour).toFixed(1)}%</span>
-              <span style={{ fontSize: 12, color: '#6ee7b7', fontWeight: 600 }}>per hour cut</span>
+              <span style={{ fontSize: 30, fontWeight: 800, color: 'var(--c-emerald)', fontVariantNumeric: 'tabular-nums' }}>+{Math.abs(r.perHour).toFixed(1)}%</span>
+              <span style={{ fontSize: 12, color: 'var(--c-emerald)', fontWeight: 600 }}>per hour cut</span>
             </div>
             <div style={{ fontSize: 13, color: 'var(--text-soft)', marginTop: 6 }}>better {BENEFIT_LABEL[r.domain]}</div>
             <div style={{ fontSize: 11, color: 'var(--text-faint)', marginTop: 8 }}>{r.n.toLocaleString()} within-study contrasts</div>
@@ -619,7 +762,7 @@ function DisclaimerFooter() {
       <p style={{ fontSize: 12, color: 'var(--text-faint)', lineHeight: 1.7, margin: 0, maxWidth: 720 }}>
         <strong style={{ color: 'var(--text-muted)' }}>⚠️ Educational synthesis — not medical advice.</strong> This is an automated, <strong>not peer-reviewed</strong> aggregation of observational research. Every number is an <strong>association</strong> (not proof that screens cause the outcome), expressed on a standardised effect-size scale, and may contain extraction errors. It is a group average and never a prediction for an individual child. For decisions about your child, talk to a qualified professional.
       </p>
-      <a href={REPORT_URL} target="_blank" rel="noreferrer" style={{ flexShrink: 0, fontSize: 12, fontWeight: 600, color: '#818cf8', border: '1px solid var(--border)', borderRadius: 20, padding: '8px 14px', textDecoration: 'none', whiteSpace: 'nowrap' }}>
+      <a href={REPORT_URL} target="_blank" rel="noreferrer" style={{ flexShrink: 0, fontSize: 12, fontWeight: 600, color: 'var(--c-link)', border: '1px solid var(--border)', borderRadius: 20, padding: '8px 14px', textDecoration: 'none', whiteSpace: 'nowrap' }}>
         Spot an error? Report it ↗
       </a>
     </div>
@@ -900,14 +1043,14 @@ export default function App() {
           </p>
           <button 
             onClick={() => setShowInsightsModal(true)}
-            style={{ width: '100%', marginTop: 16, padding: '12px', background: 'rgba(99, 102, 241, 0.1)', border: '1px solid rgba(99, 102, 241, 0.2)', borderRadius: 12, color: '#c7d2fe', fontWeight: 600, fontSize: 14, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, transition: 'all 0.2s' }}
+            style={{ width: '100%', marginTop: 16, padding: '12px', background: 'rgba(99, 102, 241, 0.1)', border: '1px solid rgba(99, 102, 241, 0.2)', borderRadius: 12, color: 'var(--c-indigo)', fontWeight: 600, fontSize: 14, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, transition: 'all 0.2s' }}
           >
             <BookOpen size={16} />
             Data Insights & Highlights
           </button>
           <p style={{ fontSize: 11, color: 'var(--text-faint)', lineHeight: 1.5, margin: '14px 0 0' }}>
             Educational synthesis — <strong style={{ color: 'var(--text-muted)' }}>not medical advice</strong>, not peer-reviewed.{' '}
-            <a href={REPORT_URL} target="_blank" rel="noreferrer" style={{ color: '#818cf8' }}>Report an error ↗</a>
+            <a href={REPORT_URL} target="_blank" rel="noreferrer" style={{ color: 'var(--c-link)' }}>Report an error ↗</a>
           </p>
         </div>
       </div>
@@ -1008,8 +1151,8 @@ export default function App() {
                 <div style={{ background: 'var(--surface-faint)', padding: 16, borderRadius: 12, border: '1px solid var(--border-faint)' }}>
                   <p style={{ fontSize: 14, color: 'var(--text-soft)', margin: '0 0 8px' }}>For this interactive visualization, Cohen's <i>d</i> is mapped to a highly readable percentage:</p>
                   <ul style={{ margin: 0, paddingLeft: 20, fontSize: 14, color: 'var(--text-muted)', lineHeight: 1.6 }}>
-                    <li><strong style={{ color: '#f43f5e' }}>Negative %</strong>: Represents a detrimental outcome (e.g., more tantrums, shorter sleep, lower test scores).</li>
-                    <li><strong style={{ color: '#34d399' }}>Positive %</strong>: Represents a beneficial outcome (e.g., faster learning, better fitness).</li>
+                    <li><strong style={{ color: 'var(--c-rose)' }}>Negative %</strong>: Represents a detrimental outcome (e.g., more tantrums, shorter sleep, lower test scores).</li>
+                    <li><strong style={{ color: 'var(--c-emerald)' }}>Positive %</strong>: Represents a beneficial outcome (e.g., faster learning, better fitness).</li>
                     <li><strong>Scale</strong>: A ±25% variance equates to a Cohen's <i>d</i> of ±1.0, which is considered a "very large" effect size in pediatric psychology.</li>
                   </ul>
                 </div>
@@ -1090,7 +1233,7 @@ export default function App() {
           </div>
 
           <div ref={chartRef} style={{ width: '100%', height: narrow ? 340 : 'calc(100% - 100px)', position: 'relative', zIndex: 1, scrollMarginTop: 80 }}>
-            {domainEntries.length === 0 ? (
+            {(domainEntries.length === 0 || (contentFilter !== 'All' && totalRaw === 0)) ? (
               <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-faint)' }}>
                 Insufficient data for this combination.
               </div>
@@ -1142,8 +1285,8 @@ export default function App() {
                     ) : null
                   )}
 
-                  {/* CI bands for the strongest-slope domain or active domain */}
-                  {(() => { 
+                  {/* CI bands for the strongest-slope domain or active domain (Global Trend Only) */}
+                  {contentFilter === 'All' && (() => { 
                     const targetDomain = activeDomain !== 'All' ? activeDomain : bandDomain;
                     if (!targetDomain) return null;
                     const bd = domainEntries.find((de) => de.domain === targetDomain); 
@@ -1156,8 +1299,8 @@ export default function App() {
                     ); 
                   })()}
 
-                  {/* Fitted curves */}
-                  {domainEntries.map((de) => (
+                  {/* Fitted curves (Global Trend Only) */}
+                  {contentFilter === 'All' && domainEntries.map((de) => (
                     <Line 
                       key={de.domain} 
                       name={de.domain} 
