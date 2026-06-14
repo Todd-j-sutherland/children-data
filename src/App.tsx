@@ -27,6 +27,13 @@ interface ConclusionRow { outcome: string; effect: number; studies: number; n: n
 const conclusions = appData.conclusions as unknown as Record<string, ConclusionRow[]>;
 interface RiskMult { outcome: string; domain: string; or: number; thresholdH: number | null; comparisons: number; basis: 'anchored' | 'pooled' }
 const riskMultipliers = appData.riskMultipliers as unknown as { cards: RiskMult[]; byDomain: Record<string, RiskMult | null> };
+interface DesignDomain { cohortStudies: number; cohortMedian: number | null; csStudies: number; csMedian: number | null }
+interface Experiment { id: string; title: string; year: number; n: number; domain: string; outcome: string }
+const designData = appData.designData as unknown as {
+  byDomain: Record<string, DesignDomain>;
+  totals: { rct: number; cohort: number; crossSectional: number; review: number; caseControl: number; other: number };
+  experiments: Experiment[];
+};
 
 // ── Types & static data ──
 const DOMAINS: HealthDomain[] = ['Cognitive', 'Behavioral', 'Sleep', 'Physical'];
@@ -260,6 +267,74 @@ function CinematicIntro({ totalStudies, yearSpan, onDone }: { totalStudies: numb
       </div>
       <button className="intro-skip" onClick={(e) => { e.stopPropagation(); finish(); }}>Skip intro →</button>
       <div className="intro-hint">click to continue</div>
+    </div>
+  );
+}
+
+// "What the stronger designs show" — surfaces the near-causal evidence (RCTs +
+// prospective cohorts) that the corpus mostly buries under cross-sectional data.
+// The cohort-vs-cross-sectional comparison is apples-to-apples (both exposure-
+// framed) and honestly shows where snapshots overstate the effect.
+function DesignEvidence() {
+  const { byDomain, totals, experiments } = designData;
+  return (
+    <div style={{ marginTop: 40 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 8, flexWrap: 'wrap' }}>
+        <h3 style={{ color: '#f8fafc', fontSize: 20, margin: 0 }}>What the stronger designs show</h3>
+        <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', color: '#7dd3fc', background: 'rgba(56,189,248,0.12)', border: '1px solid rgba(56,189,248,0.25)', padding: '3px 10px', borderRadius: 20 }}>cause vs correlation</span>
+      </div>
+      <p style={{ color: '#94a3b8', fontSize: 14, marginBottom: 20, maxWidth: 760, lineHeight: 1.6 }}>
+        {totals.crossSectional.toLocaleString()} of the studies are <strong>cross-sectional</strong> — a single snapshot that can't tell whether screens cause the outcome or just travel with it. <strong>{totals.cohort}</strong> prospective cohorts and <strong>{totals.rct}</strong> randomised trials test it more rigorously. Below, each domain's cohort median sits beside its cross-sectional median — in most domains the snapshot <em>overstates</em> the effect.
+      </p>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 16, marginBottom: 28 }}>
+        {DOMAINS.map((dom) => {
+          const x = byDomain[dom];
+          if (!x) return null;
+          const stronger = x.cohortMedian != null && x.csMedian != null && Math.abs(x.cohortMedian) < Math.abs(x.csMedian);
+          return (
+            <div key={dom} style={{ background: 'rgba(15,23,42,0.5)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 14, padding: 18 }}>
+              <div style={{ color: DOMAIN_COLORS[dom], fontSize: 13, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 14 }}>{dom}</div>
+              <div style={{ display: 'flex', gap: 16 }}>
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontSize: 22, fontWeight: 800, color: '#7dd3fc', fontVariantNumeric: 'tabular-nums' }}>{x.cohortMedian != null ? `${x.cohortMedian}%` : '—'}</div>
+                  <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>prospective cohorts</div>
+                  <div style={{ fontSize: 11, color: '#64748b' }}>{x.cohortStudies} studies</div>
+                </div>
+                <div style={{ width: 1, background: 'rgba(255,255,255,0.08)' }} />
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontSize: 22, fontWeight: 800, color: '#94a3b8', fontVariantNumeric: 'tabular-nums' }}>{x.csMedian != null ? `${x.csMedian}%` : '—'}</div>
+                  <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>cross-sectional</div>
+                  <div style={{ fontSize: 11, color: '#64748b' }}>{x.csStudies} studies</div>
+                </div>
+              </div>
+              {x.cohortMedian != null && x.csMedian != null && (
+                <div style={{ fontSize: 11, color: stronger ? '#6ee7b7' : '#fbbf24', marginTop: 12 }}>
+                  {stronger ? '↓ snapshot overstates the effect' : '↑ holds up under prospective data'}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {experiments.length > 0 && (
+        <>
+          <h4 style={{ color: '#e2e8f0', fontSize: 15, margin: '0 0 4px' }}>The experiments</h4>
+          <p style={{ color: '#94a3b8', fontSize: 13, marginBottom: 14, maxWidth: 720 }}>Randomised trials that changed children's screen time and measured the result — the closest this literature gets to cause and effect.</p>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 12 }}>
+            {experiments.map((e) => (
+              <a key={e.id} href={e.id} target="_blank" rel="noreferrer" style={{ display: 'block', background: 'rgba(15,23,42,0.6)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 12, padding: 14, textDecoration: 'none' }}>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
+                  <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.06em', color: '#0f172a', background: '#7dd3fc', padding: '2px 7px', borderRadius: 6 }}>RCT</span>
+                  <span style={{ fontSize: 11, color: DOMAIN_COLORS[e.domain] || '#94a3b8', fontWeight: 700 }}>{e.domain}</span>
+                  <span style={{ fontSize: 11, color: '#64748b', marginLeft: 'auto' }}>n={e.n.toLocaleString()}</span>
+                </div>
+                <div style={{ color: '#f8fafc', fontSize: 13, fontWeight: 600, lineHeight: 1.4 }}>{e.title} ↗</div>
+                {e.year > 0 && <div style={{ color: '#64748b', fontSize: 11, marginTop: 6 }}>{e.year}</div>}
+              </a>
+            ))}
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -995,6 +1070,7 @@ export default function App() {
 
           </div>
           <ReductionBenefits />
+          <DesignEvidence />
           <EvidenceQuality />
           <NotableStudiesShowcase activeDomain={activeDomain} />
         </div>

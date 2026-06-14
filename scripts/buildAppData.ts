@@ -990,6 +990,51 @@ for (const d of DOMAINS) { if (domainHeadline[d]) riskCards.push(domainHeadline[
 if (suicideMult) riskCards.push(suicideMult);
 const riskMultipliers = { cards: riskCards, byDomain: domainHeadline };
 
+// ── Design evidence ("what the stronger designs show"): most of the corpus is
+// cross-sectional (a snapshot that can't separate cause from correlation).
+// Prospective cohorts test the same exposure→outcome direction more rigorously,
+// so a cohort-vs-cross-sectional median comparison is apples-to-apples and
+// honestly shows where cross-sectional studies overstate the effect. RCTs are
+// surfaced separately (they're mostly intervention trials, framed differently).
+interface DesignDomain { cohortStudies: number; cohortMedian: number | null; csStudies: number; csMedian: number | null; }
+const designEvidence: Record<string, DesignDomain> = {};
+for (const domain of DOMAINS) {
+  const cohort: number[] = []; const cs: number[] = [];
+  const cohortIds = new Set<string>(); const csIds = new Set<string>();
+  for (const s of allStudies) {
+    if (!s.findings) continue;
+    for (const f of s.findings) {
+      if (f.domain !== domain || f.variance == null) continue;
+      if (s.studyDesign === 'cohort') { cohort.push(f.variance); cohortIds.add(s.id); }
+      else if (s.studyDesign === 'crossSectional') { cs.push(f.variance); csIds.add(s.id); }
+    }
+  }
+  designEvidence[domain] = {
+    cohortStudies: cohortIds.size,
+    cohortMedian: cohort.length ? Math.round(median(cohort) * 10) / 10 : null,
+    csStudies: csIds.size,
+    csMedian: cs.length ? Math.round(median(cs) * 10) / 10 : null,
+  };
+}
+const designTotals = { rct: 0, cohort: 0, crossSectional: 0, review: 0, caseControl: 0, other: 0 };
+for (const s of allStudies) {
+  const d = (s.studyDesign as keyof typeof designTotals) || 'other';
+  if (d in designTotals) designTotals[d]++; else designTotals.other++;
+}
+// Notable experiments — the actual RCTs that tested screen time directly.
+interface Experiment { id: string; title: string; year: number; n: number; domain: string; outcome: string; }
+const seenExp = new Set<string>();
+const notableExperiments: Experiment[] = allStudies
+  .filter((s) => s.studyDesign === 'rct' && s.title && s.findings && s.findings.some((f) => f.variance != null && f.domain))
+  .sort((a, b) => (b.sampleSize || 0) - (a.sampleSize || 0))
+  .filter((s) => { const k = s.title!.toLowerCase().trim().slice(0, 60); if (seenExp.has(k)) return false; seenExp.add(k); return true; })
+  .slice(0, 6)
+  .map((s) => {
+    const f = s.findings!.filter((f) => f.variance != null && f.domain).sort((x, y) => Math.abs(y.variance!) - Math.abs(x.variance!))[0];
+    return { id: s.id, title: s.title!, year: s.publicationYear || 0, n: s.sampleSize || 0, domain: f.domain!, outcome: f.outcome || '' };
+  });
+const designData = { byDomain: designEvidence, totals: designTotals, experiments: notableExperiments };
+
 // Hero / header stats — computed once from the corpus so the UI never displays
 // a hardcoded or drifting number.
 let totalFindings = 0;
@@ -1031,6 +1076,7 @@ const appData = {
   notableStudies,
   conclusions,
   riskMultipliers,
+  designData,
   meta: metaStats,
 };
 
