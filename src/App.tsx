@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import {
   XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip,
   ResponsiveContainer, ReferenceLine,
@@ -54,7 +54,7 @@ function EffectBandLabel({ pct }: { pct: number }) {
   return <span style={{ color, fontSize: '0.85em', fontWeight: 600, marginLeft: 4 }}>{band}</span>;
 }
 
-function HeroBand({ totalStudies, findingsCount, studiesWithCI, yearSpan, onTour }: { totalStudies: number, findingsCount: number, studiesWithCI: number, yearSpan: number, onTour: () => void }) {
+function HeroBand({ totalStudies, findingsCount, studiesWithCI, yearSpan, onTour, onReplayIntro }: { totalStudies: number, findingsCount: number, studiesWithCI: number, yearSpan: number, onTour: () => void, onReplayIntro: () => void }) {
   const prefersReduced = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const [counts, setCounts] = useState(() => prefersReduced
     ? { s: totalStudies, f: findingsCount, c: studiesWithCI, y: yearSpan }
@@ -100,6 +100,7 @@ function HeroBand({ totalStudies, findingsCount, studiesWithCI, yearSpan, onTour
         <div style={{ marginTop: 32, display: 'flex', gap: 16 }}>
           <button id="btn-tour" onClick={onTour} style={{ background: '#f8fafc', color: '#0f172a', padding: '12px 24px', borderRadius: 8, fontWeight: 700, border: 'none', cursor: 'pointer' }}>Take the tour</button>
           <button id="btn-studies" onClick={() => { document.getElementById('notable-studies-section')?.scrollIntoView({behavior: 'smooth'}) }} style={{ background: 'rgba(255,255,255,0.1)', color: '#f8fafc', padding: '12px 24px', borderRadius: 8, fontWeight: 600, border: '1px solid rgba(255,255,255,0.2)', cursor: 'pointer' }}>View studies</button>
+          <button id="btn-replay" onClick={onReplayIntro} style={{ background: 'transparent', color: '#94a3b8', padding: '12px 16px', borderRadius: 8, fontWeight: 600, border: 'none', cursor: 'pointer' }}>↻ Replay intro</button>
         </div>
       </div>
     </div>
@@ -159,6 +160,11 @@ function NotableStudiesShowcase({ activeDomain }: { activeDomain: string }) {
                 <span style={{ fontSize: 11, color: '#64748b' }}>95% CI {s.ciLow.toFixed(1)} to {s.ciHigh.toFixed(1)}</span>
               )}
             </div>
+            {s.effect > 0 && (
+              <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 8, lineHeight: 1.5 }}>
+                <span style={{ color: '#34d399' }}>ⓘ</span> Positive: this study linked <em>more</em> screen time to a <em>better</em> result here — an uncommon, often-confounded direction. Most findings run the other way.
+              </div>
+            )}
           </div>
         )))}
       </div>
@@ -166,6 +172,105 @@ function NotableStudiesShowcase({ activeDomain }: { activeDomain: string }) {
   );
 }
 
+
+// Full-screen cinematic opening — "weight of evidence" tone. Lines fade in one
+// by one, then the overlay dissolves into the app. Skippable; click fast-forwards.
+function CinematicIntro({ totalStudies, yearSpan, onDone }: { totalStudies: number; yearSpan: number; onDone: () => void }) {
+  const prefersReduced = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const lines = useMemo(() => ([
+    { text: `${totalStudies.toLocaleString()} studies.`, cls: '' },
+    { text: `${yearSpan} years of evidence.`, cls: '' },
+    { text: 'One question every parent asks:', cls: 'intro-line-muted' },
+    { text: 'What is the screen doing to my child?', cls: 'intro-line-hero' },
+    { text: 'Here is what the data says.', cls: '' },
+  ]), [totalStudies, yearSpan]);
+
+  const [visible, setVisible] = useState(prefersReduced ? lines.length : 0);
+  const [exiting, setExiting] = useState(false);
+  const doneRef = useRef(false);
+
+  const finish = useCallback(() => {
+    if (doneRef.current) return;
+    doneRef.current = true;
+    setExiting(true);
+    window.setTimeout(onDone, prefersReduced ? 0 : 850);
+  }, [onDone, prefersReduced]);
+
+  useEffect(() => {
+    if (prefersReduced) {
+      const t = window.setTimeout(finish, 2400);
+      return () => window.clearTimeout(t);
+    }
+    const START = 600, PER = 1150, HOLD = 1700;
+    const timers = lines.map((_, i) => window.setTimeout(() => setVisible(i + 1), START + i * PER));
+    timers.push(window.setTimeout(finish, START + lines.length * PER + HOLD));
+    return () => timers.forEach((t) => window.clearTimeout(t));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleClick = () => {
+    if (visible < lines.length) setVisible(lines.length);
+    else finish();
+  };
+
+  return (
+    <div className={`intro-overlay ${exiting ? 'intro-exit' : ''}`} onClick={handleClick} role="dialog" aria-label="Introduction">
+      <div className="intro-glow" />
+      <div className="intro-lines">
+        {lines.map((l, i) => (
+          <div key={i} className={`intro-line ${l.cls} ${i < visible ? 'intro-line-in' : ''}`}>{l.text}</div>
+        ))}
+      </div>
+      <button className="intro-skip" onClick={(e) => { e.stopPropagation(); finish(); }}>Skip intro →</button>
+      <div className="intro-hint">click to continue</div>
+    </div>
+  );
+}
+
+// "What cutting back can do" — the same per-hour evidence, read in reverse, so
+// the upside of reducing screen time is explicit. Uses the global per-domain
+// within-study slope (negative = more screen worsens it → cutting back helps).
+const BENEFIT_LABEL: Record<string, string> = {
+  Cognitive: 'attention & learning',
+  Behavioral: 'mood & behaviour',
+  Sleep: 'sleep quality',
+  Physical: 'physical health',
+};
+function ReductionBenefits() {
+  const rows = DOMAINS.map((d) => {
+    const mb = trends.fit[d]?.modelB;
+    return mb ? { domain: d, perHour: mb.slopePerHour, n: mb.n } : null;
+  }).filter((r): r is { domain: HealthDomain; perHour: number; n: number } => r != null && r.perHour < 0);
+  if (rows.length === 0) return null;
+  return (
+    <div style={{ marginTop: 40 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 8, flexWrap: 'wrap' }}>
+        <h3 style={{ color: '#f8fafc', fontSize: 20, margin: 0 }}>What cutting back can do</h3>
+        <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', color: '#6ee7b7', background: 'rgba(52,211,153,0.12)', border: '1px solid rgba(52,211,153,0.25)', padding: '3px 10px', borderRadius: 20 }}>the upside, in reverse</span>
+      </div>
+      <p style={{ color: '#94a3b8', fontSize: 14, marginBottom: 24, maxWidth: 720, lineHeight: 1.6 }}>
+        The same evidence read backwards: across these studies, children in lower-screen-time groups tended to fare better. Each card shows what trimming <strong>one hour a day</strong> is associated with — pooled and observational, a group average rather than a promise for any one child.
+      </p>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 16 }}>
+        {rows.map((r) => (
+          <div key={r.domain} style={{ background: 'linear-gradient(135deg, rgba(52,211,153,0.06), rgba(15,23,42,0.5))', border: '1px solid rgba(52,211,153,0.18)', borderRadius: 14, padding: 18 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+              <div style={{ width: 9, height: 9, borderRadius: '50%', background: DOMAIN_COLORS[r.domain], boxShadow: `0 0 10px ${DOMAIN_COLORS[r.domain]}80` }} />
+              <span style={{ color: '#e2e8f0', fontWeight: 600, fontSize: 13 }}>{r.domain}</span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
+              <span style={{ fontSize: 30, fontWeight: 800, color: '#34d399', fontVariantNumeric: 'tabular-nums' }}>+{Math.abs(r.perHour).toFixed(1)}%</span>
+              <span style={{ fontSize: 12, color: '#6ee7b7', fontWeight: 600 }}>per hour cut</span>
+            </div>
+            <div style={{ fontSize: 13, color: '#cbd5e1', marginTop: 6 }}>better {BENEFIT_LABEL[r.domain]}</div>
+            <div style={{ fontSize: 11, color: '#64748b', marginTop: 8 }}>{r.n.toLocaleString()} within-study contrasts</div>
+          </div>
+        ))}
+      </div>
+      <p style={{ color: '#64748b', fontSize: 12, marginTop: 14, fontStyle: 'italic' }}>Association, not a guarantee — these are pooled observational trends near typical usage ranges, and individual children vary widely.</p>
+    </div>
+  );
+}
 
 function useIsNarrow(): boolean {
   const [narrow, setNarrow] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 920px)').matches);
@@ -215,7 +320,8 @@ export default function App() {
   const [userAge, setUserAge] = useState<number>(3);
   const [userContentFilter, setUserContentFilter] = useState<string>('All');
   const [userActiveDomain, setUserActiveDomain] = useState<HealthDomain | 'All'>('All');
-  const [tourStep, setTourStep] = useState<number | null>(0);
+  const [tourStep, setTourStep] = useState<number | null>(null);
+  const [showIntro, setShowIntro] = useState(() => typeof window !== 'undefined' && localStorage.getItem('introSeen') !== '1');
   const [tourAge, setTourAge] = useState<number>(1);
   const [showInsightsModal, setShowInsightsModal] = useState<boolean>(false);
 
@@ -267,14 +373,16 @@ export default function App() {
     contentFilter = 'mobile';
   }
 
-  const [tourSeen, setTourSeen] = useState(() => localStorage.getItem('tourSeen') === '1');
-  useEffect(() => {
-    if (!tourSeen) {
-      setTourStep(0);
+  // The cinematic intro is the first-visit welcome. When it ends, hand off to
+  // the guided tour once (first visit only); afterwards both stay opt-in.
+  const finishIntro = useCallback(() => {
+    localStorage.setItem('introSeen', '1');
+    setShowIntro(false);
+    if (localStorage.getItem('tourSeen') !== '1') {
       localStorage.setItem('tourSeen', '1');
-      setTourSeen(true);
+      setTourStep(0);
     }
-  }, [tourSeen]);
+  }, []);
   const STORY_STEPS = [
     { title: "The Grand Overview", text: "Welcome to the Dose-Response explorer. This isn't just a chart; it's the combined brainpower of over 4,000 pediatric studies! Every dot you see here represents real children, comparing heavy screen users against kids who barely use screens at all." },
     { title: "The 'Everything Goes Down' Rule", text: "At a high level, the trend is unmistakable. As daily screen time climbs past 2 hours, outcomes across the board—sleep, behavior, cognition, and physical health—start to take a hit. But the devil is in the details..." },
@@ -331,6 +439,8 @@ export default function App() {
   const totalRaw = domainEntries.reduce((s, de) => s + de.raw.length, 0);
 
   return (
+    <>
+    {showIntro && <CinematicIntro totalStudies={meta.totalStudies} yearSpan={meta.yearSpan} onDone={finishIntro} />}
     <div style={{ display: 'flex', flexDirection: narrow ? 'column' : 'row', height: '100vh', width: '100vw', overflow: 'hidden' }}>
       
       {/* Sidebar Controls */}
@@ -568,7 +678,7 @@ export default function App() {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 24, zIndex: 1, position: 'relative' }}>
             <div>
               
-  <HeroBand totalStudies={meta.totalStudies} findingsCount={meta.totalFindings} studiesWithCI={meta.studiesWithCI} yearSpan={meta.yearSpan} onTour={() => setTourStep(0)} />
+  <HeroBand totalStudies={meta.totalStudies} findingsCount={meta.totalFindings} studiesWithCI={meta.studiesWithCI} yearSpan={meta.yearSpan} onTour={() => setTourStep(0)} onReplayIntro={() => setShowIntro(true)} />
   <EffectExplainer />
   <h2 style={{ fontSize: 24, fontWeight: 700, color: '#f8fafc', margin: '0 0 8px 0' }}>Fitted Meta-Regression</h2>
               <p style={{ fontSize: 14, color: '#94a3b8', margin: 0, maxWidth: 600 }}>
@@ -691,10 +801,11 @@ export default function App() {
             })}
 
           </div>
+          <ReductionBenefits />
           <NotableStudiesShowcase activeDomain={activeDomain} />
         </div>
       </div>
     </div>
-
+    </>
   );
 }
