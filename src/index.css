@@ -293,6 +293,19 @@ input[type=range]:focus {
   .intro-glow { animation: none; }
 }
 
+/* Content-type breakdown rows */
+.ct-row {
+  display: grid;
+  grid-template-columns: 150px 1fr 96px;
+  gap: 12px;
+  align-items: center;
+}
+.ct-label { text-align: right; }
+@media (max-width: 600px) {
+  .ct-row { grid-template-columns: 92px 1fr 62px; gap: 8px; }
+  .ct-label { font-size: 12px; }
+}
+
 /* ── "The Findings" reveal ── */
 .findings-overlay {
   cursor: default;

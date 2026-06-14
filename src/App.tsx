@@ -303,18 +303,23 @@ function ContentTypeBreakdown() {
       </p>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         {contentTypes.map((c) => {
+          const nearZero = Math.abs(c.median) < 1; // measured but essentially no effect (e.g. tablet)
           const pct = (Math.abs(c.median) / maxAbs) * 50; // half-width for diverging
           const neg = c.median < 0;
-          const color = c.median > 1 ? '#34d399' : harmColor(c.median);
+          const color = nearZero ? '#94a3b8' : c.median > 1 ? '#34d399' : harmColor(c.median);
           return (
-            <div key={c.type} style={{ display: 'grid', gridTemplateColumns: '150px 1fr 96px', gap: 12, alignItems: 'center' }}>
-              <span style={{ fontSize: 13, color: '#e2e8f0', fontWeight: 600, textAlign: 'right' }}>{CONTENT_NAME[c.type] || c.type}</span>
+            <div key={c.type} className="ct-row">
+              <span style={{ fontSize: 13, color: '#e2e8f0', fontWeight: 600 }} className="ct-label">{CONTENT_NAME[c.type] || c.type}</span>
               <div style={{ position: 'relative', height: 22, background: 'rgba(255,255,255,0.03)', borderRadius: 6 }}>
                 <div style={{ position: 'absolute', left: '50%', top: 0, bottom: 0, width: 1, background: 'rgba(255,255,255,0.18)' }} />
-                <div style={{ position: 'absolute', top: 3, bottom: 3, borderRadius: 4, background: color, opacity: 0.85, ...(neg ? { right: '50%', width: `${pct}%` } : { left: '50%', width: `${pct}%` }) }} />
+                {nearZero ? (
+                  <div style={{ position: 'absolute', left: '50%', top: '50%', width: 10, height: 10, marginLeft: -5, marginTop: -5, borderRadius: '50%', background: '#94a3b8', opacity: 0.7 }} title="measured, no clear effect" />
+                ) : (
+                  <div style={{ position: 'absolute', top: 3, bottom: 3, borderRadius: 4, background: color, opacity: 0.85, ...(neg ? { right: '50%', width: `${pct}%` } : { left: '50%', width: `${pct}%` }) }} />
+                )}
               </div>
-              <span style={{ fontSize: 13, fontWeight: 700, color, fontVariantNumeric: 'tabular-nums' }}>{c.median > 0 ? '+' : ''}{c.median.toFixed(1)}%
-                <span style={{ fontSize: 10, color: '#64748b', fontWeight: 500, display: 'block' }}>{c.studies} studies</span>
+              <span style={{ fontSize: 13, fontWeight: 700, color, fontVariantNumeric: 'tabular-nums', textAlign: 'right' }}>{nearZero ? '≈0%' : `${c.median > 0 ? '+' : ''}${c.median.toFixed(1)}%`}
+                <span style={{ fontSize: 10, color: '#64748b', fontWeight: 500, display: 'block' }}>{nearZero ? `no clear effect · ${c.studies} studies` : `${c.studies} studies`}</span>
               </span>
             </div>
           );
