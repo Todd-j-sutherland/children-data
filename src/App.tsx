@@ -35,6 +35,7 @@ const designData = appData.designData as unknown as {
   experiments: Experiment[];
 };
 const contentTypes = appData.contentTypes as unknown as { type: string; median: number; findings: number; studies: number }[];
+const REPORT_URL = 'https://github.com/Todd-j-sutherland/children-data/issues/new';
 
 // ── Types & static data ──
 const DOMAINS: HealthDomain[] = ['Cognitive', 'Behavioral', 'Sleep', 'Physical'];
@@ -596,6 +597,19 @@ function FindingsReveal({ onClose }: { onClose: () => void }) {
   );
 }
 
+function DisclaimerFooter() {
+  return (
+    <div style={{ marginTop: 48, paddingTop: 24, borderTop: '1px solid var(--border)', display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'flex-start', justifyContent: 'space-between' }}>
+      <p style={{ fontSize: 12, color: 'var(--text-faint)', lineHeight: 1.7, margin: 0, maxWidth: 720 }}>
+        <strong style={{ color: 'var(--text-muted)' }}>⚠️ Educational synthesis — not medical advice.</strong> This is an automated, <strong>not peer-reviewed</strong> aggregation of observational research. Every number is an <strong>association</strong> (not proof that screens cause the outcome), expressed on a standardised effect-size scale, and may contain extraction errors. It is a group average and never a prediction for an individual child. For decisions about your child, talk to a qualified professional.
+      </p>
+      <a href={REPORT_URL} target="_blank" rel="noreferrer" style={{ flexShrink: 0, fontSize: 12, fontWeight: 600, color: '#818cf8', border: '1px solid var(--border)', borderRadius: 20, padding: '8px 14px', textDecoration: 'none', whiteSpace: 'nowrap' }}>
+        Spot an error? Report it ↗
+      </a>
+    </div>
+  );
+}
+
 function useIsNarrow(): boolean {
   const [narrow, setNarrow] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 920px)').matches);
   useEffect(() => {
@@ -875,6 +889,10 @@ export default function App() {
             <BookOpen size={16} />
             Data Insights & Highlights
           </button>
+          <p style={{ fontSize: 11, color: 'var(--text-faint)', lineHeight: 1.5, margin: '14px 0 0' }}>
+            Educational synthesis — <strong style={{ color: 'var(--text-muted)' }}>not medical advice</strong>, not peer-reviewed.{' '}
+            <a href={REPORT_URL} target="_blank" rel="noreferrer" style={{ color: '#818cf8' }}>Report an error ↗</a>
+          </p>
         </div>
       </div>
 
@@ -1174,6 +1192,7 @@ export default function App() {
           <DesignEvidence />
           <EvidenceQuality />
           <NotableStudiesShowcase activeDomain={activeDomain} />
+          <DisclaimerFooter />
         </div>
       </div>
     </div>
