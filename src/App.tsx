@@ -935,43 +935,56 @@ export default function App() {
               </div>
 
               <div>
-                <h3 style={{ fontSize: 18, fontWeight: 700, color: '#e2e8f0', marginBottom: 16 }}>Dataset Highlights</h3>
-                
+                <h3 style={{ fontSize: 18, fontWeight: 700, color: '#e2e8f0', marginBottom: 16 }}>Methodology &amp; Limitations</h3>
+
                 <div style={{ display: 'grid', gap: 16 }}>
-                  
-                  <div style={{ background: 'linear-gradient(135deg, rgba(56, 189, 248, 0.05), rgba(0,0,0,0))', padding: 20, borderRadius: 16, border: '1px solid rgba(56, 189, 248, 0.15)' }}>
+
+                  <div style={{ background: 'rgba(255,255,255,0.03)', padding: 20, borderRadius: 16, border: '1px solid rgba(255,255,255,0.06)' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
-                      <BrainCircuit size={20} color="#38bdf8" />
-                      <h4 style={{ fontSize: 16, fontWeight: 700, color: '#f8fafc', margin: 0 }}>The "Good" Screen Time (Educational Upside)</h4>
+                      <BookOpen size={20} color="#38bdf8" />
+                      <h4 style={{ fontSize: 16, fontWeight: 700, color: '#f8fafc', margin: 0 }}>How a study gets in</h4>
                     </div>
                     <p style={{ fontSize: 14, color: '#94a3b8', margin: 0, lineHeight: 1.6 }}>
-                      Our aggregate data shows that high-quality, interactive <strong>Educational Media</strong> is associated with an average <strong>+11.9% positive cognitive impact</strong>. Blanketing all "Screen Time" into a single negative category hides this massive potential upside for learning and development.
+                      Studies are discovered from OpenAlex, Semantic Scholar and citation snowballing, then their <strong>full text</strong> is fetched and an effect is extracted only when its number appears <strong>verbatim</strong> in the source — a guard against fabricated figures. Dose-specific cells use full-text studies only; abstract-only tables are excluded.
                     </p>
                   </div>
 
-                  <div style={{ background: 'linear-gradient(135deg, rgba(168, 85, 247, 0.05), rgba(0,0,0,0))', padding: 20, borderRadius: 16, border: '1px solid rgba(168, 85, 247, 0.15)' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
-                      <MoonStar size={20} color="#a855f7" />
-                      <h4 style={{ fontSize: 16, fontWeight: 700, color: '#f8fafc', margin: 0 }}>The Mobile Sleep Thief</h4>
-                    </div>
-                    <p style={{ fontSize: 14, color: '#94a3b8', margin: 0, lineHeight: 1.6 }}>
-                      While all screens negatively impact sleep, <strong>Mobile devices</strong> are particularly destructive. The bright screens combined with close proximity before bed result in a dense cluster of steeply negative findings, dropping sleep quality scores by roughly -2.3% for every hour of use.
-                    </p>
-                  </div>
-
-                  <div style={{ background: 'linear-gradient(135deg, rgba(52, 211, 153, 0.05), rgba(0,0,0,0))', padding: 20, borderRadius: 16, border: '1px solid rgba(52, 211, 153, 0.15)' }}>
+                  <div style={{ background: 'rgba(255,255,255,0.03)', padding: 20, borderRadius: 16, border: '1px solid rgba(255,255,255,0.06)' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
                       <ActivityIcon size={20} color="#34d399" />
-                      <h4 style={{ fontSize: 16, fontWeight: 700, color: '#f8fafc', margin: 0 }}>The Couch Potato Effect (TV vs Mobile)</h4>
+                      <h4 style={{ fontSize: 16, fontWeight: 700, color: '#f8fafc', margin: 0 }}>Standardising &amp; pooling</h4>
                     </div>
                     <p style={{ fontSize: 14, color: '#94a3b8', margin: 0, lineHeight: 1.6 }}>
-                      When isolating <strong>Physical Health</strong> (e.g. BMI, motor skills), passive TV viewing shows a sharp negative correlation (-2.1% per hour). However, mobile devices flatten this curve significantly (-0.6% per hour) because they are portable and don't tie kids to the couch.
+                      Odds ratios, correlations and Cohen's <i>d</i> are converted to one signed % scale (<i>d</i> = 1 → 25%), then pooled by weighted median. Dose comparisons are <strong>anchored to a ≤2h/day baseline</strong> so "high use" always means the same thing — this removed an earlier artefact that made 4h+ look falsely safe.
                     </p>
+                  </div>
+
+                  <div style={{ background: 'rgba(255,255,255,0.03)', padding: 20, borderRadius: 16, border: '1px solid rgba(255,255,255,0.06)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+                      <ShieldAlert size={20} color="#fbbf24" />
+                      <h4 style={{ fontSize: 16, fontWeight: 700, color: '#f8fafc', margin: 0 }}>Evidence grading</h4>
+                    </div>
+                    <p style={{ fontSize: 14, color: '#94a3b8', margin: 0, lineHeight: 1.6 }}>
+                      Each conclusion gets a GRADE-inspired grade from study count, design strength (randomised trials &amp; prospective cohorts beat one-off cross-sections) and how consistent the effects are. It's a transparent signal, not a formal GRADE rating.
+                    </p>
+                  </div>
+
+                  <div style={{ background: 'linear-gradient(135deg, rgba(244,63,94,0.06), rgba(0,0,0,0))', padding: 20, borderRadius: 16, border: '1px solid rgba(244,63,94,0.18)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+                      <ShieldAlert size={20} color="#f43f5e" />
+                      <h4 style={{ fontSize: 16, fontWeight: 700, color: '#f8fafc', margin: 0 }}>Limitations — read this</h4>
+                    </div>
+                    <ul style={{ fontSize: 14, color: '#94a3b8', margin: 0, paddingLeft: 18, lineHeight: 1.7 }}>
+                      <li><strong>Association, not causation.</strong> ~73% of studies are cross-sectional and tend to <em>overstate</em> the effect; the stronger designs show smaller (but mostly same-direction) associations.</li>
+                      <li><strong>Confounding is uncontrolled here.</strong> We don't yet track whether each effect was adjusted for family income, parenting, or baseline health.</li>
+                      <li><strong>Coverage is uneven.</strong> Sleep and Cognitive are thinner than Behavioral; the 0–2y age band is especially sparse and partly model-inferred (shown with wide intervals).</li>
+                      <li><strong>It's a group average</strong> — never a prediction for one child.</li>
+                    </ul>
                   </div>
 
                 </div>
               </div>
-              
+
             </div>
           </div>
         )}
